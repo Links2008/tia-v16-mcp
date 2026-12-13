@@ -31,3 +31,5 @@ jobs:
         run: ./build/Build-V16.ps1 -Mode Offline -Destination "$env:RUNNER_TEMP/tia-offline"
       - name: MCP stdio regression
         run: python -X utf8 scripts/test_v16_protocol.py "$env:RUNNER_TEMP/tia-offline/server/SiemensMCPServer.Offline.exe"
+      - name: TLS bridge and cross-reference check
+        run: python -X utf8 scripts/test_v16_bridge.py "$env:RUNNER_TEMP/tia-offline" --mode offline --openssl "$env:ProgramFiles/Git/usr/bin/openssl.exe"

@@ -1,0 +1,10 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+BEGIN
+    "BenchLow" := "Logic_SCL"(Sample := -7);
+    "BenchMid" := "Logic_SCL"(Sample := 43);
+    "BenchHigh" := "Logic_SCL"(Sample := 147);
+    "BenchPass" := ("BenchLow" = 0) AND ("BenchMid" = 43) AND ("BenchHigh" = 100);
+    "BenchCounter" := ("BenchCounter" + 1) MOD 10000;
+END_ORGANIZATION_BLOCK

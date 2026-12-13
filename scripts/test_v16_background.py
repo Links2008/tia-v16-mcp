@@ -212,6 +212,11 @@ def preflight():
         def inspect(module, operation, **payload):
             return client.call('tia_read_extension', module=module, operation=operation,
                                argumentsJson=json.dumps(payload, ensure_ascii=False))['data']
+        from test_v16_bridge import xref_query
+        cross = inspect('plc', 'static_cross_references_v16', **xref_query())
+        assert cross['staticAnalysisOnly'] and not cross['nativeCrossReference']
+        assert {item['access'] for item in cross['page']['items']} == {'read','write','binding','declaration'}
+        report['staticCrossReferences'] = cross
         generated = output / 'lad'
         generated.mkdir()
         for file in sorted((fixtures / 'lad').glob('*.xml')):

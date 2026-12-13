@@ -56,7 +56,12 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])
-        self.assertEqual(27, len(catalog["operations"]))
+        self.assertEqual(28, len(catalog["operations"]))
+        sample = (Path(__file__).parent / "fixtures/v16/Logic_LAD.xml").read_text(encoding="utf-8-sig")
+        refs = self.invoke("static_cross_references_v16", {"resources":[{"deviceId":"cpu","path":"Logic_LAD","xml":sample}]})
+        self.assertTrue(refs["staticAnalysisOnly"])
+        self.assertEqual({"EnableTest":"read", "SampleValid":"read", "Accepted":"write"},
+                         {r["symbol"]:r["access"] for r in refs["page"]["items"] if r["language"]=="LAD"})
         for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing"):
             response = self.call("siemens_offline_describe", operation=operation)
             self.assertFalse(response.get("isError"), response)
@@ -69,6 +74,24 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
         svg = ET.fromstring(result["svg"])
         self.assertEqual("0 0 800 480", svg.get("viewBox"))
         self.assertFalse(list(svg.iter("{http://www.w3.org/2000/svg}script")))
+
+    def test_static_cross_reference_joins_real_export_shapes(self):
+        demo = Path(__file__).parent / "fixtures/v16/crossrefs"
+        docs = [{"deviceId": "Panel" if f.stem in ("Screen","Table") else "PLC",
+                 "path": f.name, "xml": f.read_text("utf-8-sig")} for f in sorted(demo.glob("*.xml"))]
+        query = {"resources": docs, "mappings":[{"plcId":"PLC","hmiId":"Panel","connection":"BenchLink"}],
+                 "symbol":"BenchMid"}
+        result = self.invoke("static_cross_references_v16", query)
+        rows = result["page"]["items"]
+        self.assertTrue(result["staticAnalysisOnly"])
+        self.assertFalse(result["nativeCrossReference"])
+        self.assertEqual({"declaration","read","write","binding"}, {r["access"] for r in rows})
+        binding, = [r for r in rows if r["access"] == "binding"]
+        self.assertEqual(("TestValue","mapped","%MW112"),(binding["control"],binding["status"],binding["controllerSymbol"]))
+        self.assertEqual(4, result["page"]["totalItems"])
+        self.assertTrue(self.invoke("static_cross_references_v16", {**query, "maxItems":1})["page"]["hasMore"])
+        self.assertFalse(any(r["access"] == "binding" for r in self.invoke("static_cross_references_v16",
+                             {**query,"mappings":[]})["page"]["items"]))
 
     def test_lad_generation_edit_and_stale_hash_over_real_stdio(self):
         inspected = self.invoke("inspect_lad_v16", {"xml": LAD})

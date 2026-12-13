@@ -20,7 +20,8 @@ public sealed class OfflineProfileTests
         Assert.False(catalog.GetProperty("runtimeMonitoringAvailable").GetBoolean());
         Assert.False(catalog.GetProperty("filesystemAccessAvailable").GetBoolean());
         var names = catalog.GetProperty("operations").EnumerateArray().Select(item => item.GetProperty("name").GetString()).ToArray();
-        Assert.Equal(27, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names);
+        Assert.Equal(28, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names);
+        Assert.Contains("static_cross_references_v16", names);
         Assert.Contains("inspect_screen_drawing", names);
         foreach (string name in new[] { "trace_lad_v16", "diagnose_lad_v16", "change_impact_lad_v16" }) Assert.Contains(name, names);
         foreach (var name in names) Assert.NotEqual(JsonValueKind.Undefined, ExtensionWire.Json(OfflineOperations.Describe(name!)).ValueKind);

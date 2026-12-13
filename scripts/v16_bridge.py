@@ -1,0 +1,326 @@
+"""Opt-in, one-client-at-a-time TLS 1.3 bridge for the V16 MCP stdio packages."""
+import argparse
+import hmac
+import ipaddress
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+
+LIMIT = 10 * 1024 * 1024
+NAME = "tia-v16-bridge"
+OFFLINE = {"siemens_offline_catalog", "siemens_offline_describe", "siemens_offline_analyze"}
+NATIVE = {"tia_read_extension"}
+READS = {"tia_list_processes", "tia_attach", "tia_detach", "tia_get_status", "plc_list_targets",
+         "tia_read_device_hardware", "plc_read_object", "plc_read_resource", "hmi_read_object",
+         "hmi_read_classic_resource"}
+LOCAL = {"plc": {"static_cross_references_v16", "inspect_lad_v16", "inspect_source"},
+         "comfort": {"inspect_screen_drawing", "analyze_hmi_references", "validate_hmi_bindings"}}
+
+
+def endpoint(address):
+    ip = ipaddress.IPv4Address(address)
+    if not any(ip in ipaddress.ip_network(cidr) for cidr in
+               ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise ValueError("Use an explicit loopback or private IPv4 address.")
+    return str(ip)
+
+
+def init(directory, openssl):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    if os.name == "nt":
+        system = Path(os.environ["SystemRoot"]) / "System32"
+        import csv
+        identity = subprocess.check_output([str(system / "whoami.exe"), "/user", "/fo", "csv", "/nh"])
+        sid = next(csv.reader([identity.decode("ascii",errors="replace")]))[1]
+        if not sid.startswith("S-1-"):
+            raise ValueError("Cannot determine Windows SID.")
+        subprocess.run([str(system / "icacls.exe"), str(directory), "/inheritance:r",
+                        "/grant:r", "*" + sid + ":(OI)(CI)F"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([openssl, "req", "-new", "-x509", "-newkey", "rsa:3072", "-nodes",
+                    "-sha256", "-days", "90", "-subj", "/CN=" + NAME,
+                    "-addext", "subjectAltName=DNS:" + NAME, "-keyout", str(directory / "server.key"),
+                    "-out", str(directory / "server.crt")], check=True, timeout=60,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    key = directory / "server.key"
+    key.chmod(0o600)
+    token = directory / "token"
+    token.write_text(secrets.token_hex(32), encoding="ascii")
+    token.chmod(0o600)
+
+
+def token(path):
+    secret = bytes.fromhex(path.read_text("ascii").strip())
+    if len(secret) != 32:
+        raise ValueError("Expected the generated 32-byte secret.")
+    return secret
+
+
+def exact(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        block = sock.recv(size - len(data))
+        if not block:
+            raise ConnectionError("Peer disconnected.")
+        data.extend(block)
+    return bytes(data)
+
+
+def authenticate(sock, secret, server=False):
+    if server:
+        challenge = secrets.token_bytes(32)
+        sock.sendall(challenge)
+    else:
+        challenge = exact(sock, 32)
+    proof = hmac.digest(secret, b"tia-v16-bridge/1\0" + challenge, "sha256")
+    if server:
+        if not hmac.compare_digest(proof, exact(sock, 32)):
+            raise PermissionError("Invalid client authentication.")
+        sock.sendall(b"OK")
+    else:
+        sock.sendall(proof)
+        if exact(sock, 2) != b"OK":
+            raise PermissionError("Authentication failed.")
+
+
+def unique(pairs):
+    obj = {}
+    seen = set()
+    for key, value in pairs:
+        if key.casefold() in seen:
+            raise ValueError("Duplicate JSON key.")
+        seen.add(key.casefold())
+        obj[key] = value
+    return obj
+
+
+def line(stream):
+    data = stream.readline(LIMIT + 1)
+    if not data:
+        return None
+    if len(data) > LIMIT or not data.endswith(b"\n"):
+        raise ValueError("Invalid frame.")
+    obj = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    if not isinstance(obj, dict) or obj.get("jsonrpc") != "2.0":
+        raise ValueError("Expected one JSON-RPC 2.0 frame.")
+    return obj
+
+
+def encode(obj):
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
+    if len(data) > LIMIT:
+        raise ValueError("Reply exceeds limit.")
+    return data
+
+
+def allowed(request, tools):
+    if "result" in request or "error" in request:
+        return False
+    method = request.get("method")
+    if method in {"initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"}:
+        return True
+    if method != "tools/call":
+        return False
+    if "id" not in request:
+        return False
+    params = request.get("params", {})
+    name = params.get("name")
+    if name not in tools:
+        return False
+    if name != "tia_read_extension":
+        return True
+    args = params.get("arguments", {})
+    return args.get("operation") in LOCAL.get(args.get("module"), set())
+
+
+def dispatch(sock, args):
+    # Authenticate before launching anything. No executable, paths or launch flags from the peer.
+    native = args.mode == "native"
+    exe = args.package.resolve() / "server" / ("SiemensMCPServer.Mcp.exe" if native else "SiemensMCPServer.Offline.exe")
+    tools = (NATIVE | (READS if args.project_reads else set())) if native else OFFLINE
+    child = subprocess.Popen([str(exe)] + (["--tia-version=V16"] if native else []), cwd=exe.parent,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    pending = {}
+    lock = threading.Lock()
+
+    def send(packet):
+        data = encode(packet)
+        with lock:
+            sock.sendall(data)
+
+    def responses():
+        try:
+            while True:
+                packet = line(child.stdout)
+                if packet is None:
+                    break
+                if "method" in packet:
+                    if packet["method"] == "notifications/progress":
+                        send(packet)
+                    continue
+                with lock:
+                    method = pending.pop(packet.get("id"), None)
+                if method is None:
+                    raise ValueError("Unexpected reply.")
+                if method == "tools/list" and "result" in packet:
+                    result = packet["result"]
+                    result["tools"] = [tool for tool in result["tools"] if tool["name"] in tools]
+                if method == "initialize" and "result" in packet:
+                    result = packet["result"]
+                    result["capabilities"] = {"tools": {}}
+                    result["instructions"] = "Read-only TLS bridge. Only listed tools are available. For native static analysis use tia_read_extension with module plc and operation static_cross_references_v16."
+                send(packet)
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+        finally:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    output = threading.Thread(target=responses, daemon=True)
+    output.start()
+    try:
+        with sock.makefile("rb") as incoming:
+            while True:
+                packet = line(incoming)
+                if packet is None:
+                    break
+                rid = packet.get("id")
+                if "id" in packet and type(rid) not in (str, int):
+                    raise ValueError("Invalid request ID.")
+                if not allowed(packet, tools):
+                    if rid is not None:
+                        send({"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"Blocked by V16 bridge policy."}})
+                    continue
+                if rid is not None:
+                    with lock:
+                        if len(pending) >= 32 or rid in pending:
+                            raise ValueError("Too many requests or duplicate request ID.")
+                        pending[rid] = packet["method"]
+                child.stdin.write(encode(packet))
+                child.stdin.flush()
+    finally:
+        try:
+            child.stdin.close()
+        except BrokenPipeError:
+            pass
+        try:
+            child.wait(timeout=25)
+        except subprocess.TimeoutExpired:
+            child.terminate()
+            child.wait(timeout=10)
+        output.join(3)
+        child.stdout.close()
+
+
+def serve(args):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(str(args.cert), str(args.key))
+    secret = token(args.token)
+    with socket.socket() as listener:
+        listener.bind((args.bind, args.port))
+        listener.listen(2)
+        print("ready", listener.getsockname()[1], file=sys.stderr, flush=True)
+        while True:
+            stream, peer = listener.accept()
+            with stream:
+                if peer[0] != args.peer:
+                    continue
+                try:
+                    stream.settimeout(25)
+                    with context.wrap_socket(stream, server_side=True) as secure:
+                        authenticate(secure, secret, server=True)
+                        secure.settimeout(args.idle)
+                        dispatch(secure, args)
+                    if args.once:
+                        return
+                except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError):
+                    print("Session rejected or disconnected.", file=sys.stderr, flush=True)
+
+
+def connect(args):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_verify_locations(cafile=str(args.cert))
+    pinned = ssl.PEM_cert_to_DER_cert(args.cert.read_text("ascii"))
+    with socket.create_connection((args.host,args.port), timeout=20) as raw:
+        with context.wrap_socket(raw,server_hostname=NAME) as secure:
+            if not hmac.compare_digest(pinned,secure.getpeercert(binary_form=True)):
+                raise ssl.SSLError("Server pin mismatch.")
+            authenticate(secure, token(args.token))
+            secure.settimeout(args.idle)
+            eof = threading.Event()
+
+            def outgoing():
+                try:
+                    with os.fdopen(os.dup(sys.stdin.fileno()), "rb", buffering=65536) as reader:
+                        while True:
+                            packet = line(reader)
+                            if packet is None:
+                                eof.set()
+                                break
+                            secure.sendall(encode(packet))
+                except (ValueError, OSError):
+                    pass
+                finally:
+                    try:
+                        secure.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+            threading.Thread(target=outgoing,daemon=True).start()
+            try:
+                with secure.makefile("rb") as reader:
+                    while True:
+                        packet = line(reader)
+                        if packet is None:
+                            break
+                        sys.stdout.buffer.write(encode(packet))
+                        sys.stdout.buffer.flush()
+            except OSError:
+                if not eof.is_set():
+                    raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_subparsers(dest="command", required=True)
+    setup = modes.add_parser("init")
+    setup.add_argument("--directory", type=Path, required=True)
+    setup.add_argument("--openssl", default="openssl")
+    server = modes.add_parser("serve")
+    client = modes.add_parser("connect")
+    for p in [server,client]:
+        p.add_argument("--cert", type=Path, required=True)
+        p.add_argument("--token", type=Path, required=True)
+        p.add_argument("--port", type=int, required=True)
+        p.add_argument("--idle", type=int, default=300)
+    server.add_argument("--bind", type=endpoint, required=True)
+    server.add_argument("--peer", type=endpoint, required=True)
+    server.add_argument("--key", type=Path, required=True)
+    server.add_argument("--package", type=Path, required=True)
+    server.add_argument("--mode", choices=["native","offline"],required=True)
+    server.add_argument("--once", action="store_true")
+    server.add_argument("--project-reads", action="store_true")
+    client.add_argument("--host", type=endpoint, required=True)
+    args = parser.parse_args()
+    if args.command=="init":
+        init(args.directory,args.openssl)
+        return
+    if not 1<=args.port<=65535 or not 10<=args.idle<=3600:
+        parser.error("Use port 1..65535 and timeout 10..3600.")
+    if args.command=="serve":
+        serve(args)
+    else:
+        connect(args)
+
+
+if __name__ == "__main__":
+    main()

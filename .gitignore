@@ -8,3 +8,8 @@ TestResults/
 *.py[cod]
 *.user
 *.suo
+# Local bridge credentials and simulation outputs
+server.key
+server.crt
+**/bridge-credentials/
+*.sim16
