@@ -1,0 +1,8 @@
+DATA_BLOCK "SampleData"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR
+      Reading : "SampleType";
+   END_VAR
+BEGIN
+END_DATA_BLOCK

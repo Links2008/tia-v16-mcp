@@ -1,0 +1,33 @@
+name: Windows tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_ROLL_FORWARD: Major
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Shared engineering tests
+        run: dotnet test Tests/SiemensMCPServer.Tests.csproj -c Release -p:RestoreLockedMode=true -p:LangVersion=12.0
+      - name: Offline server tests
+        run: dotnet test Offline.Tests/SiemensMCPServer.Offline.Tests.csproj -c Release -p:RestoreLockedMode=true -p:LangVersion=12.0
+      - name: Publish offline server
+        run: ./build/Build-V16.ps1 -Mode Offline -Destination "$env:RUNNER_TEMP/tia-offline"
+      - name: MCP stdio regression
+        run: python -X utf8 scripts/test_v16_protocol.py "$env:RUNNER_TEMP/tia-offline/server/SiemensMCPServer.Offline.exe"

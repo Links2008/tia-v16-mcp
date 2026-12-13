@@ -1,0 +1,15 @@
+FUNCTION "Logic_SCL" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+VAR_INPUT
+    Sample : Int;
+END_VAR
+BEGIN
+    IF #Sample < 0 THEN
+        #Logic_SCL := 0;
+    ELSIF #Sample > 100 THEN
+        #Logic_SCL := 100;
+    ELSE
+        #Logic_SCL := #Sample;
+    END_IF;
+END_FUNCTION

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document>
+  <Engineering version="V16" />
+  <DocumentInfo><ExportSetting>None</ExportSetting><InstalledProducts /></DocumentInfo>
+  <Hmi.Tag.TagTable ID="0">
+    <AttributeList><Name>MCP_TestTags</Name></AttributeList>
+    <ObjectList>
+      <Hmi.Tag.Tag ID="1" CompositionName="Tags">
+        <AttributeList><Length>2</Length><Name>MCP_TestValue</Name></AttributeList>
+        <LinkList>
+          <DataType TargetID="@OpenLink"><Name>Int</Name></DataType>
+          <HmiDataType TargetID="@OpenLink"><Name>Int</Name></HmiDataType>
+        </LinkList>
+      </Hmi.Tag.Tag>
+    </ObjectList>
+  </Hmi.Tag.TagTable>
+</Document>

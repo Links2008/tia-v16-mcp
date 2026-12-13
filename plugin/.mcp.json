@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "siemens-mcp-server": {
+      "command": "py",
+      "args": [
+        "-3.13",
+        "-B",
+        "framework/launch.py"
+      ],
+      "cwd": ".",
+      "env": {
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONPATH": ""
+      }
+    }
+  }
+}

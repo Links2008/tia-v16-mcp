@@ -1,0 +1,15 @@
+{
+  "name": "siemens-mcp-server",
+  "version": "26.1027.101706",
+  "description": "Local MCP server for Siemens HMI and offline PLC engineering through TIA Portal Openness.",
+  "author": {
+    "name": "votecoffee"
+  },
+  "repository": "https://github.com/votecoffee/SiemensMCPServer",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "requires_local_executor": true
+    }
+  }
+}

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <ProjectGuid>{8F1A4DB7-7CB2-4DFE-9472-164B53E636BA}</ProjectGuid>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>SiemensMCPServer</RootNamespace>
+    <AssemblyName>SiemensMCPServer</AssemblyName>
+    <ApplicationIcon>assets\SiemensMCPServer.ico</ApplicationIcon>
+    <ApplicationManifest>Shared/WindowsLongPaths.manifest</ApplicationManifest>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <FileAlignment>512</FileAlignment>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <LangVersion>latest</LangVersion>
+    <Nullable>annotations</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <TiaIncludePlcApi>true</TiaIncludePlcApi>
+  </PropertyGroup>
+
+  <Import Project="build\TiaPortal.props" />
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.Xml.Linq" />
+    <PackageReference Include="System.Text.Json" Version="10.0.10" />
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Shared\SafeguardSettings.cs" />
+    <Compile Include="Desktop\SafeguardsForm.cs" />
+    <Compile Include="TiaPortalAssemblyResolver.cs" />
+    <Compile Include="Shared\HmiCatalog.cs" />
+    <Compile Include="Shared\CompileServiceResolver.cs" />
+    <Compile Include="Shared\SiemensApiTypes.cs" />
+    <Compile Include="Shared\ProjectGraphicsAccess.cs" />
+    <Compile Include="Shared\NativeProjectResources.cs" />
+    <Compile Include="Shared\SoftwareCatalog.cs" />
+    <Compile Include="Shared\ITextListDocument.cs" />
+    <Compile Include="Shared\TextListDocument.cs" />
+    <Compile Include="Shared\TextListStructure.cs" />
+    <Compile Include="Shared\NativeXmlValidation.cs" />
+    <Compile Include="Shared\DesktopTransferSelection.cs" />
+    <!-- Share the native transfer adapters with MCP without starting or referencing its host. -->
+    <Compile Include="Mcp\EngineeringNative.cs" />
+    <Compile Include="Mcp\EngineeringModel.cs" />
+    <Compile Include="Mcp\TransferNative.cs" />
+    <Compile Include="Mcp\DirectoryTransferNative.cs" />
+    <Compile Include="Mcp\TransferFiles.cs" />
+    <Compile Include="Mcp\TransferBundle.cs" />
+    <Compile Include="Mcp\TransferManifest.cs" />
+    <Compile Include="Mcp\NativeXmlStage.cs" />
+    <Compile Include="Mcp\NativeXmlIds.cs" />
+    <Compile Include="Mcp\JsonDefaults.cs" />
+    <Compile Include="Mcp\PlcPolicy.cs" />
+    <Compile Include="Desktop\EngineeringTransferSession.cs" />
+    <Compile Include="Desktop\EngineeringTransferPanel.cs" />
+    <Compile Include="MainForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Properties\ReleaseVersionInfo.cs" />
+    <Compile Include="Shared\AppRelease.cs" />
+    <Compile Include="Shared\ReleaseStamp.cs" />
+    <None Include="App.config" />
+  </ItemGroup>
+</Project>

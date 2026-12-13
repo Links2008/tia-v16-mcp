@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework><PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>false</SelfContained>
+    <Nullable>annotations</Nullable><ImplicitUsings>disable</ImplicitUsings><RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <AssemblyName>SiemensMCPServer.Mock</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SiemensMCPServer.Mock.Tests" />
+    <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
+    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <Compile Include="../ThirdParty/TiaOpennessStudio/**/*.cs" Link="ThirdParty/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../Analysis/*.cs" Link="Analysis/%(Filename)%(Extension)" />
+    <Compile Include="../Extensions/*.cs" Exclude="../Extensions/Program.cs" Link="Extensions/%(Filename)%(Extension)" />
+    <Compile Include="../Shared/AppRelease.cs;../Shared/ReleaseStamp.cs;../Shared/SafeguardSettings.cs;../Shared/ITextListDocument.cs;../Shared/TextListDocument.cs;../Shared/TextListStructure.cs;../Shared/NativeXmlValidation.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/SessionContracts.cs;../Mcp/McpTools.cs;../Mcp/JsonDefaults.cs;../Mcp/RequestLane.cs;../Mcp/StdioEofShutdown.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/ExtensionPlanStore.cs" Link="Mcp/ExtensionPlanStore.cs" />
+    <Compile Include="../Mcp/EngineeringModel.cs;../Mcp/EngineeringWorkflow.cs;../Mcp/TextListWorkflow.cs;../Mcp/ClassicXmlWorkflow.cs;../Mcp/ClassicExportBundle.cs;../Mcp/TextListBundlePreparation.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/TransferFiles.cs;../Mcp/TransferBundle.cs;../Mcp/TransferManifest.cs;../Mcp/TransferZip.cs;../Mcp/NativeXmlIds.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/ClassicXmlDocument.cs;../Mcp/ClassicXmlBehaviors.cs;../Mcp/ClassicBehaviorOperations.cs;../Mcp/ClassicXmlLayout.cs;../Mcp/ClassicScreenText.cs;../Mcp/ClassicScreenItems.cs;../Mcp/ClassicReferences.cs;../Mcp/ClassicTextListValidation.cs;../Mcp/ClassicTextListEvidence.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/ClassicXmlGrid.cs;../Mcp/ClassicXmlDrawing.cs;../Mcp/ClassicDrawingAttachments.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/UnifiedTextListDocument.cs;../Mcp/UnifiedObjectState.cs;../Mcp/PlcSourceFiles.cs;../Mcp/PlcInspection.cs;../Mcp/PlcPolicy.cs;../Mcp/LibraryInspection.cs;../Mcp/LibraryCatalogReader.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/ProjectTextInspection.cs;../Mcp/ProjectTextWorkbook.cs;../Mcp/ProjectTextTranslations.cs;../Mcp/ProjectTranslationFiles.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Offline/BoundedInputStream.cs" Link="Mcp/BoundedInputStream.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,8 @@
+{
+  "name": "siemens-mcp-server",
+  "version": "26.1027.101706",
+  "description": "Local MCP server for Siemens HMI and offline PLC engineering through TIA Portal Openness.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true
+}

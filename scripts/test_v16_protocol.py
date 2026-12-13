@@ -1,0 +1,81 @@
+"""用真实 MCP 进程验证 V16 功能；下列 XML 全部是合成测试数据。"""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+import test_offline_protocol as protocol
+
+LAD = """<Document><Engineering version="V16"/><SW.Blocks.FC ID="0"><AttributeList><Name>Template</Name><Number>10</Number><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList><ObjectList><SW.Blocks.CompileUnit ID="A" CompositionName="CompileUnits"><AttributeList><NetworkSource><FlgNet xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4"><Parts><Access Scope="GlobalVariable" UId="21"><Symbol><Component Name="Start"/></Symbol></Access><Access Scope="GlobalVariable" UId="22"><Symbol><Component Name="Motor"/></Symbol></Access><Part Name="Contact" UId="23"/><Part Name="Coil" UId="24"/></Parts><Wires><Wire UId="25"><Powerrail/><NameCon UId="23" Name="in"/></Wire><Wire UId="26"><IdentCon UId="21"/><NameCon UId="23" Name="operand"/></Wire><Wire UId="27"><NameCon UId="23" Name="out"/><NameCon UId="24" Name="in"/></Wire><Wire UId="28"><IdentCon UId="22"/><NameCon UId="24" Name="operand"/></Wire></Wires></FlgNet></NetworkSource><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList></SW.Blocks.CompileUnit></ObjectList></SW.Blocks.FC></Document>"""
+SCREEN = """<Document><Engineering version="V16"/><Hmi.Screen.Screen ID="0"><AttributeList><Name>PrototypeScreen</Name><Number>1</Number><Width>800</Width><Height>480</Height></AttributeList><ObjectList><Hmi.Screen.ScreenLayer ID="1" CompositionName="Layers"><AttributeList><Name>Layer</Name></AttributeList><ObjectList><Hmi.Screen.IOField ID="2" CompositionName="ScreenItems"><AttributeList><Name>PrototypeField</Name><Left>10</Left><Top>20</Top><Width>80</Width><Height>30</Height></AttributeList><LinkList><Tag TargetID="@OpenLink"><Name>PrototypeTag</Name></Tag></LinkList></Hmi.Screen.IOField></ObjectList></Hmi.Screen.ScreenLayer></ObjectList></Hmi.Screen.Screen></Document>"""
+TABLE = """<Document><Engineering version="V16"/><Hmi.Tag.TagTable ID="0"><AttributeList><Name>PrototypeTable</Name></AttributeList><ObjectList><Hmi.Tag.Tag ID="1" CompositionName="Tags"><AttributeList><Name>PrototypeTag</Name><LogicalAddress/></AttributeList><LinkList><Connection TargetID="@OpenLink"><Name>PLC</Name></Connection><ControllerTag TargetID="@OpenLink"><Name>Counter</Name></ControllerTag><DataType TargetID="@OpenLink"><Name>Int</Name></DataType><HmiDataType TargetID="@OpenLink"><Name>Int</Name></HmiDataType></LinkList></Hmi.Tag.Tag></ObjectList></Hmi.Tag.TagTable></Document>"""
+
+
+class V16ProtocolTests(protocol.OfflineProtocolTests):
+    def invoke(self, operation, payload):
+        return self.success(self.analyze(json.dumps(payload, ensure_ascii=False), operation))
+
+    def test_v16_catalog_describes_all_added_operations(self):
+        catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
+        self.assertEqual("V16", catalog["targetVersion"])
+        self.assertEqual(27, len(catalog["operations"]))
+        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing"):
+            response = self.call("siemens_offline_describe", operation=operation)
+            self.assertFalse(response.get("isError"), response)
+
+    def test_drawing_preview_is_available_through_the_closed_offline_route(self):
+        result = self.invoke("inspect_screen_drawing", {"xml": SCREEN, "culture": "zh-CN"})
+        self.assertTrue(result["previewAvailable"])
+        self.assertFalse(result["nativeRenderVerified"])
+        self.assertEqual(hashlib.sha256(SCREEN.encode()).hexdigest(), result["sourceSha256"])
+        svg = ET.fromstring(result["svg"])
+        self.assertEqual("0 0 800 480", svg.get("viewBox"))
+        self.assertFalse(list(svg.iter("{http://www.w3.org/2000/svg}script")))
+
+    def test_lad_generation_edit_and_stale_hash_over_real_stdio(self):
+        inspected = self.invoke("inspect_lad_v16", {"xml": LAD})
+        self.assertFalse(inspected["nativeCompileVerified"])
+        payload = {"xml": LAD, "expectedSha256": hashlib.sha256(LAD.encode()).hexdigest(), "name": "FC_Demo", "number": 20,
+                   "networks": [{"networkId": "A", "symbols": [{"accessUid": "21", "expectedComponents": ["Start"], "components": ["启动"]}]}]}
+        result = self.invoke("build_lad_v16", payload)
+        self.assertEqual("FC_Demo", ET.fromstring(result["xml"]).find("./SW.Blocks.FC/AttributeList/Name").text)
+        self.assertIn("启动", result["xml"])
+        self.assertEqual(hashlib.sha256(result["xml"].encode()).hexdigest(), result["sha256"])
+        self.assertFalse(result["nativeCompileVerified"])
+        edit = {"xml": LAD, "expectedSha256": "0" * 64, "networks": [{"networkId": "A"}]}
+        self.error(self.analyze(json.dumps(edit), "edit_lad_v16"), "已变化")
+
+    def test_scl_read_only_check_does_not_require_replacement(self):
+        code = 'FUNCTION "FC_Demo" : Void\nBEGIN\n// 中文代码说明\nEND_FUNCTION'
+        result = self.invoke("inspect_source", {"name": "Demo", "language": "SCL", "code": code, "allowBlockReplacement": False})
+        self.assertEqual(code, result["source"]["code"])
+        self.assertFalse(result["source"]["allowBlockReplacement"])
+
+    def test_hmi_package_and_wrong_version_over_real_stdio(self):
+        def edit(path, before, after):
+            return {"xPath": path, "expectedValue": before, "newValue": after}
+        device = "TP700 Comfort / 6AV2124-0GC01-0AX0"
+        payload = {"templateDeviceType": device,
+            "target": {"deviceType": device, "width": 800, "height": 480, "existingScreens": [], "existingTagTables": [], "existingTagNames": []},
+            "package": {"resources": [
+                {"kind": "screen", "templateXml": SCREEN, "name": "操作画面", "keepTemplateMembers": False,
+                 "edits": [edit("//Hmi.Screen.Screen/AttributeList/Number", "1", "2")],
+                 "members": [{"prototype": "PrototypeField", "name": "计数显示", "edits": [edit("//Tag/Name", "PrototypeTag", "Count")]}],
+                 "grids": [{"names": ["计数显示"], "grid": {"region": {"left": 24, "top": 40, "width": 200, "height": 100}}}]},
+                {"kind": "tagTable", "templateXml": TABLE, "name": "运行变量", "keepTemplateMembers": False,
+                 "members": [{"prototype": "PrototypeTag", "name": "Count"}]}],
+                "plcSymbols": [{"connection": "PLC", "symbol": "Counter", "dataType": "Int"}]}}
+        result = self.invoke("build_screen_package_v16", payload)
+        self.assertEqual("tia-comfort-package-v1", result["format"])
+        self.assertFalse(result["nativeCompileVerified"])
+        self.assertFalse(result["nativeImportAccepted"])
+        for file in result["files"]:
+            self.assertEqual(hashlib.sha256(file["content"].encode()).hexdigest(), file["sha256"])
+        invalid = {"xml": SCREEN.replace('version="V16"', 'version="V17"'), "declaredDeviceType": device}
+        self.error(self.analyze(json.dumps(invalid), "inspect_template_v16"), "V16")
+
+
+if __name__ == "__main__":
+    protocol.EXE = Path(sys.argv.pop(1)).resolve()
+    unittest.main(verbosity=2)

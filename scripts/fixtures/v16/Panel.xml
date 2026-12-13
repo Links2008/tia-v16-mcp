@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Document>
+  <Engineering version="V16" />
+  <DocumentInfo><ExportSetting>WithDefaults</ExportSetting><InstalledProducts /></DocumentInfo>
+  <Hmi.Screen.Screen ID="0">
+    <AttributeList><ActiveLayer>0</ActiveLayer><BackColor>239, 244, 246</BackColor><Height>480</Height><Name>PanelTest</Name><Number>1</Number><Visible>true</Visible><Width>800</Width></AttributeList>
+    <ObjectList>
+      <Hmi.Screen.ScreenLayer ID="1" CompositionName="Layers">
+        <AttributeList><Index>0</Index><Name /><VisibleES>true</VisibleES></AttributeList>
+        <ObjectList>
+          <Hmi.Screen.TextField ID="2" CompositionName="ScreenItems">
+            <AttributeList><BackColor>239, 244, 246</BackColor><ForeColor>22, 45, 57</ForeColor><Height>48</Height><Left>32</Left><ObjectName>Caption</ObjectName><Top>24</Top><UseDesignColorSchema>false</UseDesignColorSchema><VerticalAlignment>Middle</VerticalAlignment><Width>420</Width></AttributeList>
+            <ObjectList><MultilingualText ID="3" CompositionName="Text">
+              <ObjectList><MultilingualTextItem ID="4" CompositionName="Items"><AttributeList><Culture>zh-CN</Culture><Text><body><p>面板测试　内部变量</p></body></Text></AttributeList></MultilingualTextItem></ObjectList>
+            </MultilingualText></ObjectList>
+          </Hmi.Screen.TextField>
+          <Hmi.Screen.Rectangle ID="5" CompositionName="ScreenItems">
+            <AttributeList><BackColor>24, 121, 111</BackColor><Height>8</Height><Left>32</Left><ObjectName>Rule</ObjectName><Top>88</Top><Width>736</Width></AttributeList>
+          </Hmi.Screen.Rectangle>
+          <Hmi.Screen.Button ID="6" CompositionName="ScreenItems">
+            <AttributeList><BackColor>14, 92, 90</BackColor><ForeColor>255, 255, 255</ForeColor><Height>56</Height><Left>32</Left><ObjectName>TestButton</ObjectName><Top>248</Top><UseDesignColorSchema>false</UseDesignColorSchema><Width>184</Width></AttributeList>
+            <ObjectList><MultilingualText ID="8" CompositionName="TextOff">
+              <ObjectList><MultilingualTextItem ID="9" CompositionName="Items"><AttributeList><Culture>zh-CN</Culture><Text><body><p>测试按钮</p></body></Text></AttributeList></MultilingualTextItem></ObjectList>
+            </MultilingualText></ObjectList>
+          </Hmi.Screen.Button>
+          <Hmi.Screen.IOField ID="7" CompositionName="ScreenItems">
+            <AttributeList><BackColor>255, 255, 255</BackColor><DataFormat>Decimal</DataFormat><ForeColor>22, 45, 57</ForeColor><FormatPattern>s99999</FormatPattern><Height>56</Height><Left>32</Left><ObjectName>TestValue</ObjectName><Top>144</Top><UseDesignColorSchema>false</UseDesignColorSchema><VerticalAlignment>Middle</VerticalAlignment><Width>220</Width></AttributeList>
+            <ObjectList><Hmi.Screen.Property ID="A" CompositionName="Properties">
+              <AttributeList><Name>ProcessValue</Name></AttributeList>
+              <ObjectList><Hmi.Dynamic.TagConnectionDynamic ID="B" CompositionName="Dynamic">
+                <AttributeList><Indirect>false</Indirect></AttributeList>
+                <LinkList><Tag TargetID="@OpenLink"><Name>MCP_TestValue</Name></Tag></LinkList>
+              </Hmi.Dynamic.TagConnectionDynamic></ObjectList>
+            </Hmi.Screen.Property></ObjectList>
+          </Hmi.Screen.IOField>
+        </ObjectList>
+      </Hmi.Screen.ScreenLayer>
+    </ObjectList>
+  </Hmi.Screen.Screen>
+</Document>
