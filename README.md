@@ -1,14 +1,26 @@
 # TIA Portal V16 MCP · 博途工程助手
 
 [![Windows tests](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml)
-[![V16 adaptation](https://img.shields.io/badge/version-0.16.2--preview-0969da)](docs/v16/原生验收清单.md)
+[![V16 adaptation](https://img.shields.io/badge/version-0.16.2--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.2-preview)
 [![TIA Portal V16](https://img.shields.io/badge/TIA%20Portal-V16-008781)](docs/v16/使用说明.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](build/Test-V16Environment.ps1)
 [![MIT License](https://img.shields.io/badge/license-MIT-475569)](LICENSE)
 
 通过 MCP 客户端检查西门子 PLC 梯形图、生成 SCL 源文件、预览 HMI 画面。安装博途 V16 后，还能通过 Openness 在工程副本中导入、编译、保存并读回结果。
 
-[快速开始](#快速开始) · [PLC 与 HMI 样例](scripts/fixtures/v16) · [中文手册](docs/v16/使用说明.md) · [原生验收记录](docs/v16/原生验收清单.md)
+[下载与安装](#下载与安装) · [快速开始](#快速开始) · [PLC 与 HMI 样例](scripts/fixtures/v16) · [中文手册](docs/v16/使用说明.md) · [原生验收记录](docs/v16/原生验收清单.md)
+
+## 下载与安装
+
+[v0.16.2-preview 发行说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.2-preview) · [SHA-256 校验文件](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/SHA256SUMS.txt)
+
+| 下载 | 使用方法 |
+| --- | --- |
+| [原生运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-0.16.2-preview-win-x64.zip) | 已安装博途 V16、Openness 和 .NET Framework 4.8 时选用。解压到 `C:\TIA-MCP\native`，按[原生配置](#连接博途-v16)接入客户端。 |
+| [离线运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-Offline-0.15.0-win-x64.zip) | 无需安装博途或 .NET。解压到 `C:\TIA-MCP\offline`，直接使用下方 JSON 配置。离线模块沿用自己的版本号 0.15.0。 |
+| [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-0.16.2-preview-projects.zip) | 解压 ZIP，在博途 V16 中选择“解档”，将任一 `.zap16` 还原到新目录。包含两款 PLC 和三款经典面板，各自独立。 |
+
+运行包要保留完整目录。客户端通过标准输入输出启动服务，双击 EXE 不会打开编辑窗口。
 
 ## 选哪种模式
 
@@ -21,7 +33,7 @@
 
 ## 快速开始
 
-在 Windows 上安装 .NET SDK 8 或更高版本和 Git，然后在 PowerShell 中执行以下命令。首次构建需要访问 NuGet。
+已经解压离线运行包的用户可直接使用下方 JSON 配置。自行编译时，在 Windows 上安装 .NET SDK 8 或更高版本和 Git，随后在 PowerShell 中执行以下命令。首次构建需要访问 NuGet。
 
 ```powershell
 git clone https://github.com/Links2008/tia-v16-mcp.git
@@ -50,7 +62,7 @@ Set-Location -LiteralPath .\tia-v16-mcp
 
 ### 连接博途 V16
 
-原生构建还需要 Python 3.9+、.NET Framework 4.8 和本机 Openness 权限。在仓库根目录运行以下命令。安装目录与示例不同时，请修改 `$tia`。
+使用预编译原生包时，在解压目录运行 `.\Test-V16Environment.ps1 -Json`，然后配置客户端。自行编译还需 Python 3.9+。下面的构建命令从仓库根目录运行，安装目录与示例不同时请修改 `$tia`。
 
 ```powershell
 $tia = 'C:\Program Files\Siemens\Automation\Portal V16'
