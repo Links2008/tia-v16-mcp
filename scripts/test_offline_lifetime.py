@@ -62,6 +62,18 @@ class LifetimeTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, stderr.decode(errors='replace'))
         self.assertEqual(stdout, payload)
 
+    def test_repeated_process_identity(self):
+        for attempt in range(10):
+            with self.subTest(attempt=attempt):
+                process = self.start()
+                receipt = ready(process)['identity']
+                _, stderr = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 0, stderr.decode(errors='replace'))
+                for field, pid, path in [('owner', process.pid, EXE), ('parent', os.getpid(), sys.executable)]:
+                    self.assertEqual(receipt[field]['pid'], pid)
+                    self.assertTrue(Path(receipt[field]['image']).samefile(path))
+                    self.assertGreater(int(receipt[field]['creationFileTime']), 0)
+
     def test_job_rejects_child_creation(self):
         process = self.start('child-refusal')
         ready(process)

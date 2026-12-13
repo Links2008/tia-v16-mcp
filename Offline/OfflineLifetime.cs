@@ -45,11 +45,28 @@ internal static class OfflineLifetime
 
     private static object Capture(IntPtr handle, uint pid, out long creation)
     {
-        var image = new StringBuilder(32768); uint size = (uint)image.Capacity;
-        if (!GetProcessTimes(handle, out creation, out _, out _, out _) || !QueryFullProcessImageName(handle, 0, image, ref size))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot establish direct offline process identity.");
-        return new { pid, creationFileTime = creation.ToString(System.Globalization.CultureInfo.InvariantCulture), image = image.ToString() };
+        // Retry startup metadata reads only on the retained handle, never reopen a PID.
+        // Both fields remain mandatory. Install also checks ordering and parent liveness.
+        var image = new StringBuilder(512);
+        for (int attempt = 0; ; attempt++)
+        {
+            image.Clear();
+            uint size = (uint)image.Capacity;
+            bool timed = GetProcessTimes(handle, out creation, out _, out _, out _);
+            if (timed && QueryFullProcessImageName(handle, 0, image, ref size) && size > 0 && image.Length > 0)
+                return new { pid, creationFileTime = creation.ToString(System.Globalization.CultureInfo.InvariantCulture), image = image.ToString() };
+            int code = Marshal.GetLastWin32Error();
+            if (attempt == 3)
+                throw IdentityError(pid, timed ? "image path" : "creation time", code);
+            if (timed && code == 122 && image.Capacity < 32768) // ERROR_INSUFFICIENT_BUFFER
+                image.EnsureCapacity(32768);
+            else
+                Thread.Sleep(10 << attempt);
+        }
     }
+
+    private static Win32Exception IdentityError(uint pid, string field, int code) =>
+        new Win32Exception(code, $"Cannot establish offline {(pid == GetCurrentProcessId() ? "server" : "parent")} {field} (Win32 {code}).");
 
     public static void Install()
     {
