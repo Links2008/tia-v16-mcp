@@ -78,6 +78,34 @@ namespace SiemensMCPServer.Mcp
             if (actual.Count != seen.Count || !seen.Contains(manifest.EntryPoint)) throw new ArgumentException("Extension has missing or unlisted files.");
             return new ExtensionBundle { Directory = Path.GetFullPath(directory), Manifest = manifest, ManifestSha256 = TextListDocument.Hash(File.ReadAllBytes(Path.Combine(directory, "extension.json"))) };
         }
+
+        // Only the packaged registry can select this layout. Recreate a private,
+        // flat module directory and apply the normal manifest and launch checks.
+        internal static ExtensionBundle StageShared(string server, string source, string staged, string module)
+        {
+            var path = SafePath(source, "extension.json");
+            if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException("Extension manifest is too large.");
+            byte[] bytes = File.ReadAllBytes(path);
+            var manifest = JsonSerializer.Deserialize<ExtensionManifest>(bytes, JsonDefaults.Options)
+                ?? throw new InvalidDataException("Missing shared extension manifest.");
+            const string exe = "SiemensMCPServer.ExtensionWorker.exe";
+            if (manifest.Module != module || manifest.EntryPoint != exe || manifest.Files == null ||
+                manifest.Files.Length == 0 || manifest.Files.Length > 256)
+                throw new InvalidDataException("Invalid shared worker metadata.");
+            System.IO.Directory.CreateDirectory(staged);
+            File.WriteAllBytes(SafePath(staged, "extension.json"), bytes);
+            foreach (var file in manifest.Files)
+            {
+                if (file == null || string.IsNullOrWhiteSpace(file.Path) || file.Path.Contains('/') ||
+                    (file.Path != exe && file.Path != exe + ".config" && !file.Path.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)) ||
+                    file.Path.StartsWith("Siemens.Engineering", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Invalid shared worker dependency.");
+                File.Copy(SafePath(server, file.Path), SafePath(staged, file.Path), false);
+            }
+            var bundle = Read(staged, module);
+            if (bundle.ManifestSha256 != TextListDocument.Hash(bytes)) throw new InvalidOperationException("Shared manifest changed while staging.");
+            return bundle;
+        }
         internal IDisposable LeasePayload()
         {
             var held = new PayloadLease();
@@ -297,13 +325,19 @@ namespace SiemensMCPServer.Mcp
             var bundled = Registry(BundledRoot);
             string source = registry.TryGetValue(module, out var relative) ? ExtensionBundle.SafePath(externalRoot, relative)
                 : ExtensionBundle.SafePath(BundledRoot, bundled.TryGetValue(module, out var fallback) ? fallback : module);
-            var original = ExtensionBundle.Read(source, module);
-            if (packed != null && source.StartsWith(expanded + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                packed.RequireHash(source.Substring(expanded!.Length + 1).Replace('\\', '/') + "/extension.json", original.ManifestSha256);
             string staged = ExtensionBundle.SafePath(cacheRoot, module + "/" + Guid.NewGuid().ToString("N"));
-            TransferFiles.Copy(source, staged);
-            var bundle = ExtensionBundle.Read(staged, module);
-            if (bundle.ManifestSha256 != original.ManifestSha256) throw new InvalidOperationException("Extension changed while staging.");
+            ExtensionBundle bundle;
+            if (packed == null && !registry.ContainsKey(module) && bundled.TryGetValue(module, out var shared) && shared == "shared/" + module)
+                bundle = ExtensionBundle.StageShared(Path.GetDirectoryName(bundledSource)!, source, staged, module);
+            else
+            {
+                var original = ExtensionBundle.Read(source, module);
+                if (packed != null && source.StartsWith(expanded + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    packed.RequireHash(source.Substring(expanded!.Length + 1).Replace('\\', '/') + "/extension.json", original.ManifestSha256);
+                TransferFiles.Copy(source, staged);
+                bundle = ExtensionBundle.Read(staged, module);
+                if (bundle.ManifestSha256 != original.ManifestSha256) throw new InvalidOperationException("Extension changed while staging.");
+            }
             var candidate = new Active { Bundle = bundle, Worker = factory(bundle) };
             candidate.Local = new ExtensionWorkerPool(localParallelism, () => {
                 var worker = factory(bundle);
@@ -351,10 +385,16 @@ namespace SiemensMCPServer.Mcp
             return new { module, loaded.Bundle.Manifest.Version, loaded.Generation, workerProcessId = loaded.Worker.ProcessId, localWorkerProcessIds = loaded.Local.ProcessIds, loaded.Bundle.ManifestSha256 };
         });
         public string Generation(string module) => Read(() => Get(module).Generation);
+        private IEnumerable<string> BundledNames()
+        {
+            var bundled = Registry(BundledRoot);
+            if (bundled.Count > 0 && bundled.All(pair => pair.Value == "shared/" + pair.Key)) return bundled.Keys;
+            return new[] { "comfort", "unified", "plc" }.Concat(bundled.Keys);
+        }
         public object List(object? requests = null) => Read<object>(() => {
             var registry = Registry();
             string[] known; lock (activation) known = active.Keys.ToArray();
-            var modules = new[] { "comfort", "unified", "plc" }.Concat(Registry(BundledRoot).Keys).Concat(registry.Keys).Concat(known).Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToArray();
+            var modules = BundledNames().Concat(registry.Keys).Concat(known).Distinct(StringComparer.Ordinal).OrderBy(s => s, StringComparer.Ordinal).ToArray();
             return new { hostProcessId = Process.GetCurrentProcess().Id, extensionRoot = externalRoot,
                 modules = modules.Select(module => { var a = Get(module); return new { module, a.Bundle.Manifest.Version, a.Generation, workerProcessId = a.Worker.ProcessId, localWorkerProcessIds = a.Local.ProcessIds, a.Bundle.ManifestSha256, operations = a.Worker.Hello.Operations }; }).ToArray(), requests,
                 scope = "Trusted local worker code; hashes detect changes, not publisher identity. Workers receive serialized data, never Siemens objects. Reload does not save or alter the project." };
@@ -365,7 +405,7 @@ namespace SiemensMCPServer.Mcp
             try {
             if (disposed) throw new ObjectDisposedException(nameof(ExtensionManager));
             var registry = Registry();
-            string[] modules = module == "" ? new[] { "comfort", "unified", "plc" }.Concat(Registry(BundledRoot).Keys).Concat(registry.Keys).Concat(active.Keys).Distinct(StringComparer.Ordinal).ToArray() : new[] { module };
+            string[] modules = module == "" ? BundledNames().Concat(registry.Keys).Concat(active.Keys).Distinct(StringComparer.Ordinal).ToArray() : new[] { module };
             var replacements = new Dictionary<string, Active>(StringComparer.Ordinal);
             try { foreach (string name in modules) replacements.Add(name, Load(name, registry)); }
             catch { foreach (var candidate in replacements.Values) candidate.Dispose(); throw; }

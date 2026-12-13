@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -134,6 +135,34 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
             self.assertEqual(hashlib.sha256(file["content"].encode()).hexdigest(), file["sha256"])
         invalid = {"xml": SCREEN.replace('version="V16"', 'version="V17"'), "declaredDeviceType": device}
         self.error(self.analyze(json.dumps(invalid), "inspect_template_v16"), "V16")
+
+
+class CombinedPackageTests(unittest.TestCase):
+    def test_single_payload(self):
+        root = protocol.EXE.parent
+        binaries = [p for p in root.rglob("*") if p.suffix.lower() in {".dll", ".exe"}]
+        self.assertEqual({p.name for p in binaries if p.suffix.lower() == ".exe"},
+                         {"SiemensMCPServer.Mcp.exe", "SiemensMCPServer.ExtensionWorker.exe"})
+        self.assertFalse(any(p.name.lower().startswith("siemens.engineering") for p in binaries))
+        self.assertFalse((root / "coreclr.dll").exists())
+        self.assertEqual(len(binaries), len({hashlib.sha256(p.read_bytes()).digest() for p in binaries}))
+        registry = json.loads((root / "extensions/active.json").read_text("utf-8-sig"))
+        self.assertEqual(registry, {name: "shared/" + name for name in ("plc", "comfort", "project")})
+
+    def test_reject_mixed_profiles(self):
+        for arg in ("--allow-writes", "--tia-version=V16"):
+            result = subprocess.run([str(protocol.EXE), "--offline", arg], input=b"",
+                                    capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"--offline cannot be combined", result.stderr)
+            self.assertEqual(result.stdout, b"")
+
+
+def load_tests(loader, tests, pattern):
+    suite = loader.loadTestsFromTestCase(V16ProtocolTests)
+    if protocol.EXE and protocol.EXE.name.lower() == "siemensmcpserver.mcp.exe":
+        suite.addTests(loader.loadTestsFromTestCase(CombinedPackageTests))
+    return suite
 
 
 if __name__ == "__main__":

@@ -209,6 +209,11 @@ def preflight():
         report = {'tools': sorted(names), 'writesDenied': True, 'projectImport': 'not-run',
                   'discovered': versions['compatibleEngineeringVersions'], 'mockToolsRejected': True,
                   'sources': {}, 'panels': {}}
+        if (package / 'server/extensions/shared').is_dir():
+            modules = client.call('tia_list_extensions')['modules']
+            report['sharedModules'] = sorted(item['module'] for item in modules)
+            assert {'comfort', 'plc', 'project'} <= set(report['sharedModules'])
+            assert len({item['workerProcessId'] for item in modules}) == len(modules)
         def inspect(module, operation, **payload):
             return client.call('tia_read_extension', module=module, operation=operation,
                                argumentsJson=json.dumps(payload, ensure_ascii=False))['data']

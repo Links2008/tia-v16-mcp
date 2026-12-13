@@ -11,7 +11,20 @@ namespace SiemensMCPServer.Mcp
 {
     internal static class Program
     {
-        public static Task<int> Main(string[] args) => RunAsync(args);
+        public static Task<int> Main(string[] args)
+        {
+#if V16_COMBINED
+            // Choose the closed profile before constructing any Openness runtime or extension manager.
+            if (args.Length == 0 || args.Length == 1 && args[0] == "--offline")
+                return SiemensMCPServer.Offline.Program.Main(Array.Empty<string>());
+            if (Array.IndexOf(args, "--offline") >= 0)
+            {
+                Console.Error.WriteLine("--offline cannot be combined with native options.");
+                return Task.FromResult(1);
+            }
+#endif
+            return RunAsync(args);
+        }
 
         internal static async Task<int> RunAsync(string[] args, Func<string, IFeatureEngine, IHmiSession>? sessionFactory = null)
         {

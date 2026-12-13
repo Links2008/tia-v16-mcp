@@ -141,9 +141,13 @@ def allowed(request, tools):
 def dispatch(sock, args):
     # Authenticate before launching anything. No executable, paths or launch flags from the peer.
     native = args.mode == "native"
-    exe = args.package.resolve() / "server" / ("SiemensMCPServer.Mcp.exe" if native else "SiemensMCPServer.Offline.exe")
+    exe = args.package.resolve() / "server" / "SiemensMCPServer.Mcp.exe"
+    flags = ["--tia-version=V16"] if native else ["--offline"]
+    if not native and not exe.is_file():  # standalone SDK test host / older offline package
+        exe = exe.with_name("SiemensMCPServer.Offline.exe")
+        flags = []
     tools = (NATIVE | (READS if args.project_reads else set())) if native else OFFLINE
-    child = subprocess.Popen([str(exe)] + (["--tia-version=V16"] if native else []), cwd=exe.parent,
+    child = subprocess.Popen([str(exe)] + flags, cwd=exe.parent,
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     pending = {}

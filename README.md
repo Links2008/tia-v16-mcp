@@ -1,7 +1,7 @@
 # TIA Portal V16 MCP · 博途工程助手
 
 [![Windows tests](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml)
-[![V16 adaptation](https://img.shields.io/badge/version-0.16.5--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.5-preview)
+[![V16 adaptation](https://img.shields.io/badge/version-0.16.6--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.6-preview)
 [![TIA Portal V16](https://img.shields.io/badge/TIA%20Portal-V16-008781)](docs/v16/使用说明.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](build/Test-V16Environment.ps1)
 [![MIT License](https://img.shields.io/badge/license-MIT-475569)](LICENSE)
@@ -12,20 +12,24 @@
 
 ## 下载与安装
 
-[v0.16.5-preview 发行说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.5-preview) · [SHA-256 校验文件](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/SHA256SUMS.txt)
+[**下载 Windows x64 运行包 · 约 3.10 MiB**](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.6-preview/Siemens-V16-MCP-0.16.6-preview-win-x64.zip) · [v0.16.6-preview 发行说明与 SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.6-preview)
 
-| 下载 | 使用方法 |
-| --- | --- |
-| [原生运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-0.16.5-preview-win-x64.zip) | 已安装博途 V16、Openness 和 .NET Framework 4.8 时选用。解压到 `C:\TIA-MCP\native`，按[原生配置](#连接博途-v16)接入客户端。 |
-| [离线运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-Offline-0.16.5-preview-win-x64.zip) | 无需安装博途或 .NET。解压到 `C:\TIA-MCP\offline`，直接使用下方 JSON 配置。 |
-| [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-0.16.5-preview-projects.zip) | 解压 ZIP，在博途 V16 中选择“解档”，将任一 `.zap16` 还原到新目录。包含两款 PLC 和三款经典面板的基础工程，另附 LAD、交叉引用和 PLCSIM 样例。 |
+解压到 `C:\TIA-MCP` 等新目录，保留完整目录结构。离线分析和博途原生共用一个程序，均需 Windows x64 和 .NET Framework 4.8 或更高版本。运行 MCP 无需安装 .NET 8、SDK 或 Python。桥接及仿真脚本另需 Python。
 
-运行包要保留完整目录。客户端通过标准输入输出启动服务，双击 EXE 不会打开编辑窗口。
+**从旧版升级**　原生用户保留 `--tia-version=V16` 参数。离线用户将 `SiemensMCPServer.Offline.exe` 改为新目录下的 `server/SiemensMCPServer.Mcp.exe`，参数留空。
+
+[五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-0.16.5-preview-projects.zip)（选用，沿用 v0.16.5 的样例）。解压后在博途 V16 中选择“解档”，将 `.zap16` 还原到新目录。
+
+## 0.16.6-preview 更新
+
+- 两个运行包合为一个。与上一版两个 ZIP 合计的 38.79 MiB 相比，下载量减少约 92%。
+- PLC、Comfort 和工程扩展共用一份工作程序与依赖，每个扩展仍单独校验并在独立进程中运行。
+- 默认只开放离线分析。使用[博途原生模式](#连接博途-v16)时才需要本机 V16 和 Openness。
 
 ## 0.16.5-preview 更新
 
 - **虚拟机桥接**　用随包提供的 `scripts/v16_bridge.py` 在客户端和 Windows MCP 服务之间建立 TLS 1.3 加密连接。默认不监听，启动时需指定本地地址、客户端地址、端口和凭据。桥接不提供写入或下载操作。
-- **PLC 与 HMI 静态交叉引用**　`static_cross_references_v16` 可从 WinCC 画面控件追到变量表、PLC 地址和 LAD/SCL 使用点。需要提供导出 XML 和明确的连接映射。离线版共 28 个分析操作。
+- **PLC 与 HMI 静态交叉引用**　`static_cross_references_v16` 可从 WinCC 画面控件追到变量表、PLC 地址和 LAD/SCL 使用点。需要提供导出 XML 和明确的连接映射。离线模式共 28 个分析操作。
 - **PLCSIM V16 复验**　独立脚本在私有桌面启动标准版虚拟 CPU，编译指定 S7-1500 样例，载入后读取 SIM 表并检查扫描计数。仅用于配套样例，不是通用下载工具。
 - [部署步骤、参数、验证结果与限制](docs/v16/0.16.5验证记录.md) · [交叉引用示例](scripts/fixtures/v16/crossrefs) · [仿真主程序](scripts/fixtures/v16/simulation/Main.scl)
 
@@ -55,21 +59,13 @@
 
 ## 快速开始
 
-已经解压离线运行包的用户可直接使用下方 JSON 配置。自行编译时，在 Windows 上安装 .NET SDK 8 或更高版本和 Git，随后在 PowerShell 中执行以下命令。首次构建需要访问 NuGet。
-
-```powershell
-git clone https://github.com/Links2008/tia-v16-mcp.git
-Set-Location -LiteralPath .\tia-v16-mcp
-.\build\Build-V16.ps1 -Mode Offline -Destination C:\TIA-MCP\offline
-```
-
-构建脚本要求目标目录尚不存在。支持 `mcpServers` 格式的客户端可以使用以下配置。已存在其他服务时，把 `tia-v16` 条目合并到现有配置中。
+客户端通过标准输入输出启动服务，双击 EXE 不会打开编辑窗口。使用下面的配置启动离线分析。已有其他服务时，将 `tia-v16` 条目合并到 `mcpServers`。
 
 ```json
 {
   "mcpServers": {
     "tia-v16": {
-      "command": "C:/TIA-MCP/offline/server/SiemensMCPServer.Offline.exe",
+      "command": "C:/TIA-MCP/server/SiemensMCPServer.Mcp.exe",
       "args": []
     }
   }
@@ -84,15 +80,9 @@ Set-Location -LiteralPath .\tia-v16-mcp
 
 ### 连接博途 V16
 
-使用预编译原生包时，在解压目录运行 `.\Test-V16Environment.ps1 -Json`，然后配置客户端。自行编译还需 Python 3.9+。下面的构建命令从仓库根目录运行，安装目录与示例不同时请修改 `$tia`。
+在解压目录运行 `.\Test-V16Environment.ps1 -Json`，确认本机已安装博途 V16 和 Openness。
 
-```powershell
-$tia = 'C:\Program Files\Siemens\Automation\Portal V16'
-.\build\Test-V16Environment.ps1 -InstallRoot $tia -Json
-.\build\Build-V16.ps1 -Mode Native -InstallRoot $tia -Destination C:\TIA-MCP\native
-```
-
-把客户端中的 `command` 改为 `C:/TIA-MCP/native/server/SiemensMCPServer.Mcp.exe`，将 `args` 改为 `["--tia-version=V16"]`。服务自动查询 Openness 和 V16 安装注册表。若未识别，可将 `SIEMENS_MCP_V16_API_DIRECTORY` 显式指向安装目录下的 `PublicAPI\V16`。
+沿用上方 `command`，将 `args` 改为 `["--tia-version=V16"]`。服务自动查询 Openness 和 V16 安装注册表。若未识别，可将 `SIEMENS_MCP_V16_API_DIRECTORY` 显式指向安装目录下的 `PublicAPI\V16`。
 
 1. 调用 `tia_list_versions` 和 `tia_list_processes`，按路径和进程号选择独立工程副本。
 2. 用 `tia_attach` 连接，再用 `tia_get_status`、`plc_list_targets` 和 `tia_read_device_hardware` 核对目标。
@@ -118,6 +108,13 @@ $tia = 'C:\Program Files\Siemens\Automation\Portal V16'
 - [梯形图支持范围](docs/v16/LAD支持范围.md) · [SCL 限幅函数](scripts/fixtures/v16/Logic_SCL.scl) · [引用 DB 与 UDT 的示例](scripts/fixtures/v16/ReadSample.scl)
 - [HMI 画面](scripts/fixtures/v16/Panel.xml) · [内部变量表](scripts/fixtures/v16/PanelTags.xml) · [画面预览说明](docs/v16/HMI绘制与预览说明.md)
 - [原生工程验证脚本](scripts/verify_v16_openness.ps1) · [stdio 检查脚本](scripts/test_v16_background.py)
+
+自行构建合并包需本机 V16 Openness、.NET SDK 8 或更新版本和 Python 3.9+。在仓库根目录执行下列命令，按安装位置修改 `$tia`。目标目录必须尚不存在。
+
+```powershell
+$tia = 'C:\Program Files\Siemens\Automation\Portal V16'
+.\build\Build-V16.ps1 -InstallRoot $tia -Destination C:\TIA-MCP
+```
 
 在仓库根目录执行回归测试，无需安装博途。
 

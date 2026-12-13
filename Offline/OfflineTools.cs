@@ -46,5 +46,5 @@ internal sealed class OfflineTools
     }
 
     private static CallToolResult Error(string message) => new() { IsError = true,
-        Content = new[] { new TextContentBlock { Text = message.Length > 2048 ? message[..2048] : message } } };
+        Content = new[] { new TextContentBlock { Text = message.Length > 2048 ? message.Substring(0,2048) : message } } };
 }

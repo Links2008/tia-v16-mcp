@@ -15,7 +15,7 @@ internal static class Program
         try {
             if (args.Length == 1 && args[0] == "--version") { Console.WriteLine(AppRelease.DisplayVersion); return 0; }
             OfflineOperations.ValidateArguments(args);
-            // This binary has no vendor references or process-launch API route.
+            // This profile registers no vendor or process-launch API route.
             // A one-process Job also rejects an accidental future child launch.
             OfflineLifetime.Install();
             var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });

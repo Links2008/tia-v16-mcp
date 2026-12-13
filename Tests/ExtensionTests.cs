@@ -9,6 +9,33 @@ using Xunit;
 
 public sealed class ExtensionTests
 {
+    [Fact] public void SharedWorkerIsStagedAndRevalidatedBeforeActivation()
+    {
+        using var fixture = new Fixture();
+        string mod = Path.Combine(fixture.Bundled, "shared", "plc");
+        fixture.Bundle("plc", "0.7.0", mod);
+        const string exe = "SiemensMCPServer.ExtensionWorker.exe";
+        File.Move(Path.Combine(mod, exe), Path.Combine(fixture.Root, exe));
+        File.WriteAllText(Path.Combine(fixture.Bundled, "active.json"), "{\"plc\":\"shared/plc\"}");
+        using var manager = fixture.Manager();
+        string first = manager.Generation("plc");
+        Assert.True(File.Exists(Path.Combine(fixture.Workers.Single().Directory, exe)));
+        File.WriteAllText(Path.Combine(fixture.Root, exe), "tampered");
+        Assert.Throws<InvalidOperationException>(() => manager.Reload("plc", () => { }));
+        Assert.Equal(first, manager.Generation("plc"));
+    }
+    [Fact] public void ExternalModulesCannotOptIntoSharedHostFiles()
+    {
+        using var fixture = new Fixture();
+        string mod = Path.Combine(fixture.External, "shared", "plc");
+        fixture.Bundle("plc", "0.7.0", mod);
+        const string exe = "SiemensMCPServer.ExtensionWorker.exe";
+        File.Move(Path.Combine(mod, exe), Path.Combine(fixture.Root, exe));
+        File.WriteAllText(Path.Combine(fixture.External, "active.json"), "{\"plc\":\"shared/plc\"}");
+        using var manager = fixture.Manager();
+        Assert.Throws<InvalidOperationException>(() => manager.Generation("plc"));
+        Assert.Empty(fixture.Workers);
+    }
     [Fact] public void WorkerPayloadLeasesRejectSubstitutionAndBlockWritesUntilReleased()
     {
         using var fixture = new Fixture(); string directory = Path.Combine(fixture.Bundled, "comfort");

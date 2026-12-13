@@ -16,6 +16,13 @@
     <OutputPath>bin/$(Configuration)/$(TiaPortalVersion)/</OutputPath>
     <IntermediateOutputPath>obj/$(TiaPortalVersion)/$(Configuration)/</IntermediateOutputPath>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TiaPortalVersion)' == 'V16'">
+    <DefineConstants>$(DefineConstants);V16_COMBINED</DefineConstants>
+    <StartupObject>SiemensMCPServer.Mcp.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TiaPortalVersion)' == 'V16'">
+    <Compile Include="../Offline/Program.cs;../Offline/OfflineOperations.cs;../Offline/OfflineTools.cs;../Offline/OfflineLifetime.cs;../Offline/BoundedInputStream.cs" Link="Offline/%(Filename)%(Extension)" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="../Analysis/*.cs" Link="Analysis/%(Filename)%(Extension)"/>
     <Compile Include="../Extensions/ExtensionContract.cs" Link="Extensions/ExtensionContract.cs" />

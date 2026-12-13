@@ -4,7 +4,8 @@ param(
     [string]$WorkerVersion='',
     [string]$WorkerDirectory='',
     [ValidateSet('comfort','unified','plc','project')][string[]]$Modules=@('comfort','unified','plc','project'),
-    [switch]$CompactLayout
+    [switch]$CompactLayout,
+    [switch]$ShareHostPayload
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'Version-Common.ps1')
@@ -32,16 +33,32 @@ $registryPath=Join-Path $Destination 'active.json'
 if(Test-Path -LiteralPath $registryPath){
     (Get-Content -LiteralPath $registryPath -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object {$registry[$_.Name]=$_.Value}
 }
+if ($ShareHostPayload) {
+    if (Test-Path -LiteralPath $Destination) { throw 'Shared layout requires a new bundled extensions directory.' }
+    $server = Split-Path -Parent $Destination
+    $files = @(Get-ChildItem -LiteralPath $WorkerDirectory -Force -File | Sort-Object Name | ForEach-Object {
+        if ($_.Name -like 'Siemens.Engineering*' -or ($_.Extension -ne '.dll' -and $_.Name -notin 'SiemensMCPServer.ExtensionWorker.exe','SiemensMCPServer.ExtensionWorker.exe.config')) {
+            throw "Unexpected worker payload: $($_.Name)"
+        }
+        $hash=Get-ExtensionHash $_.FullName
+        $target=Join-Path $server $_.Name
+        if (!(Test-Path -LiteralPath $target)) { [IO.File]::Copy($_.FullName,$target,$false) }
+        if ((Get-ExtensionHash $target) -cne $hash) { throw "Worker and host dependency mismatch: $($_.Name)" }
+        [ordered]@{path=$_.Name;bytes=$_.Length;sha256=$hash}
+    })
+}
 foreach($module in $Modules) {
     $releaseName = if ($CompactLayout) { [Guid]::NewGuid().ToString('N').Substring(0,12) } else { $version+'-'+[Guid]::NewGuid().ToString('N') }
-    $relative='releases/'+$module+'/'+$releaseName
+    $relative=if ($ShareHostPayload) { 'shared/'+$module } else { 'releases/'+$module+'/'+$releaseName }
     $directory=Join-Path $Destination $relative
     New-Item -ItemType Directory -Path $directory | Out-Null
-    Get-ChildItem -LiteralPath $WorkerDirectory -Force | Copy-Item -Destination $directory -Recurse
-    if(Get-ChildItem -LiteralPath $directory -Filter 'Siemens.Engineering*' -Recurse){throw 'Extension worker must not include Siemens engineering assemblies'}
-    $files=@(Get-ChildItem -LiteralPath $directory -Recurse -File | Sort-Object FullName | ForEach-Object {
-        [ordered]@{path=$_.FullName.Substring($directory.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-ExtensionHash $_.FullName)}
-    })
+    if (!$ShareHostPayload) {
+        Get-ChildItem -LiteralPath $WorkerDirectory -Force | Copy-Item -Destination $directory -Recurse
+        if(Get-ChildItem -LiteralPath $directory -Filter 'Siemens.Engineering*' -Recurse){throw 'Extension worker must not include Siemens engineering assemblies'}
+        $files=@(Get-ChildItem -LiteralPath $directory -Recurse -File | Sort-Object FullName | ForEach-Object {
+            [ordered]@{path=$_.FullName.Substring($directory.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-ExtensionHash $_.FullName)}
+        })
+    }
     $manifest=[ordered]@{format='tia-extension-v1';protocol=1;module=$module;version=$version;displayVersion=$displayVersion;entryPoint='SiemensMCPServer.ExtensionWorker.exe';files=$files}
     [IO.File]::WriteAllText((Join-Path $directory 'extension.json'),($manifest | ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
     $registry[$module]=$relative

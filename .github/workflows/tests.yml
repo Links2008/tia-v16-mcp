@@ -27,8 +27,8 @@ jobs:
         run: dotnet test Tests/SiemensMCPServer.Tests.csproj -c Release -p:RestoreLockedMode=true -p:LangVersion=12.0
       - name: Offline server tests
         run: dotnet test Offline.Tests/SiemensMCPServer.Offline.Tests.csproj -c Release -p:RestoreLockedMode=true -p:LangVersion=12.0
-      - name: Publish offline server
-        run: ./build/Build-V16.ps1 -Mode Offline -Destination "$env:RUNNER_TEMP/tia-offline"
+      - name: Build test host without Siemens assemblies
+        run: dotnet publish Offline/SiemensMCPServer.Offline.csproj -c Release -r win-x64 --self-contained false -p:RestoreLockedMode=true -o "$env:RUNNER_TEMP/tia-offline/server"
       - name: MCP stdio regression
         run: python -X utf8 scripts/test_v16_protocol.py "$env:RUNNER_TEMP/tia-offline/server/SiemensMCPServer.Offline.exe"
       - name: TLS bridge and cross-reference check
