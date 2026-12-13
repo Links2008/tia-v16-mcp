@@ -103,7 +103,7 @@ namespace SiemensMCPServer.Mcp
         public Task<CallToolResult> Versions(IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.Versions(token));
 
         [McpServerTool(Name = "hmi_prepare_classic_export_bundle", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
-        [Description("Prepare selected classic HMI exports as an indexed import bundle; local artifacts only. For categories=['TextLists'], accept a folder/ZIP with one nested TextLists root; stream-verify the whole archive without extracting unrelated categories. Optional exact selectedTextLists, required V15.1 metadata/encoding/companion/identity checks, manifest verification and CRC/hash-verified ZIP publication. Failed checks block publication. Optional repairXmlDeclaration fixes only UTF-8's unsupported utf8 declaration alias, preserving body bytes and separate originals. Other categories retain the WinForms ExportSummary.txt layout. Native import requires separate preview/apply, compile and save.")]
+        [Description("Prepare classic HMI exports as a local indexed bundle. For categories=['TextLists'], supply one TextLists root in a folder or ZIP. Pass targetVersion='V16' for V16 (default V15.1). Checks metadata, encoding, companions, identity, manifests, CRC and hashes. Optional selectedTextLists uses exact names. repairXmlDeclaration only repairs the utf8 alias and keeps originals. Other categories use the WinForms ExportSummary.txt layout. Import, compile and save are separate.")]
         public Task<CallToolResult> PrepareClassicBundle(string sourceDirectory,
             [Description("Explicit categories: ProjectGraphics, Connections, Cycles, VBScripts, TagTables, TextLists, GraphicLists, ScreenTemplates, PopupScreens, SlideInScreens, PermanentArea, Screens.")] string[] categories,
             [Description("Use [] to preserve exported folder names. If the GUI sanitized folder names, supply original native names as {exportedPath:'Screens/ExportedFolder',name:'Original folder name'}; use forward slashes and exact category-relative paths.")] ClassicFolderName[] folderNames,
@@ -303,9 +303,19 @@ namespace SiemensMCPServer.Mcp
             => Result(progress, () => runtime.Invoke(s => s.PreviewPlc("bundle", plcId, path, expectedFingerprint, null, "", null, sourceDirectory, overwrite), token));
 
         [McpServerTool(Name = "plc_preview_generate_source", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
-        [Description("Preview exact SCL/STL/DB/UDT source. Requires PLC-root fingerprint, unique sourceName, sourceLanguage, sourceCode and allowBlockReplacement=true. A non-null sourceBlock selects a single local SCL FC with a checked block inventory, otherwise a complete supported baseline is required. Retains the external source. Requires Offline state. Compile and save remain separate.")]
+#if MOCK_BACKEND
+        [Description("Preview a simulated source using the PLC root fingerprint and explicit block replacement consent.")]
         public Task<CallToolResult> PreviewPlcSource(string plcId, string expectedFingerprint, string sourceName, string sourceLanguage, string sourceCode, bool allowBlockReplacement, IProgress<ProgressNotificationValue> progress, CancellationToken token)
-            => Result(progress, () => runtime.Invoke(s => s.PreviewPlcSource(plcId, expectedFingerprint, sourceName, sourceLanguage, sourceCode, allowBlockReplacement), token));
+            => Result(progress, () => runtime.Invoke(s => s.PreviewPlcSource(plcId,expectedFingerprint,sourceName,sourceLanguage,sourceCode,allowBlockReplacement),token));
+#else
+        [Description("Preview source generation on an Offline PLC. Requires root fingerprint and allowBlockReplacement=true. Default keeps a new source. V16 optional targetGroup uses slash-separated groups for one quoted SCL FC/FB, DB or UDT. replaceExistingSource replaces a same-name external source without a readable backup, cleanupSourceAfterGenerate removes a newly generated source. Mutually exclusive. Compile and save separately.")]
+        public Task<CallToolResult> PreviewPlcSource(string plcId, string expectedFingerprint, string sourceName, string sourceLanguage, string sourceCode, bool allowBlockReplacement, IProgress<ProgressNotificationValue> progress, CancellationToken token,
+            bool replaceExistingSource = false, bool cleanupSourceAfterGenerate = false, string targetGroup = "")
+            => Result(progress, () => runtime.Invoke(s => !replaceExistingSource && !cleanupSourceAfterGenerate && targetGroup == ""
+                ? s.PreviewPlcSource(plcId, expectedFingerprint, sourceName, sourceLanguage, sourceCode, allowBlockReplacement)
+                : (s as ISourcePlacementSession ?? throw new NotSupportedException("Managed external sources require native V16."))
+                    .PreviewPlacedSource(plcId,expectedFingerprint,sourceName,sourceLanguage,sourceCode,allowBlockReplacement,replaceExistingSource,cleanupSourceAfterGenerate,targetGroup),token));
+#endif
 
         [McpServerTool(Name = "plc_apply_object_plan", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("Apply a reviewed PLC edit/create/delete/import/source plan once using its ID and candidate hash. Requires --allow-writes and verified Offline state. Rechecks target/baseline under exclusive access, commits a Siemens transaction after native readback, and leaves the project unsaved. Native generation/import acceptance is not content equality or runtime validation; inspect artifacts and compile.")]

@@ -30,8 +30,8 @@ namespace SiemensMCPServer
     {
         public static void RequireNativeStructureSupport(Version apiVersion, ClassicTextListChange[] changes)
         {
-            if (apiVersion.Major == 15 && apiVersion.Minor == 1 && changes != null && changes.Any(c => c?.Action == "removeTranslation"))
-                throw new NotSupportedException("V15.1 XML import retains active language slots. removeTranslation cannot round-trip; clear the existing text with hmi_preview_text_edits instead.");
+            if ((apiVersion.Major == 16 || apiVersion.Major == 15 && apiVersion.Minor == 1) && changes != null && changes.Any(c => c?.Action == "removeTranslation"))
+                throw new NotSupportedException("Active language slots must be preserved for V15.1/V16. Please clear the existing text with hmi_preview_text_edits instead.");
         }
 
         public object Structure() => new { entries = Entries().Select(e => new {

@@ -22,19 +22,20 @@ namespace SiemensMCPServer.Mcp
             private readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             internal TransferFile[] Inventory { get; }
             internal int MemberCount => members.Length;
-            internal Reader(string archive)
+            internal Reader(string archive, bool tiaArchive = false)
             {
                 stream = File.OpenRead(archive);
                 try
                 {
-                    members = Parse(stream);
+                    members = Parse(stream, tiaArchive);
                     stream.Position = 0; zip = new ZipArchive(stream, ZipArchiveMode.Read, true);
                     if (zip.Entries.Count != members.Length) throw new InvalidDataException("ZIP reader member count mismatch.");
                     var files = new List<TransferFile>();
                     for (int i = 0; i < members.Length; i++)
                     {
                         var member = members[i]; var entry = zip.Entries[i];
-                        if (entry.Length != member.Size || entry.CompressedLength != member.Compressed || entry.FullName != member.Name) throw new InvalidDataException("ZIP member metadata mismatch.");
+                        string logicalName = tiaArchive ? entry.FullName.Replace('\\','/') : entry.FullName;
+                        if (entry.Length != member.Size || entry.CompressedLength != member.Compressed || logicalName != member.Name) throw new InvalidDataException("ZIP member metadata mismatch.");
                         if (member.Name.EndsWith("/", StringComparison.Ordinal))
                         {
                             if (member.Size != 0 || member.Crc != 0) throw new InvalidDataException("ZIP directory contains data or an invalid empty CRC.");
@@ -100,7 +101,7 @@ namespace SiemensMCPServer.Mcp
                 }
             }
         }
-        private static Member[] Parse(FileStream stream)
+        private static Member[] Parse(FileStream stream, bool tiaArchive)
         {
             using (var reader = new BinaryReader(stream, Encoding.UTF8, true))
             {
@@ -130,6 +131,9 @@ namespace SiemensMCPServer.Mcp
                         throw new NotSupportedException("Unsupported ZIP encryption, compression, link or ZIP64 entry.");
                     if ((m.Flags & 0x800) != 0) m.Name = new UTF8Encoding(false, true).GetString(m.RawName);
                     else { if (m.RawName.Any(b => b > 127)) throw new NotSupportedException("Non-ASCII ZIP names require the UTF-8 flag."); m.Name = Encoding.ASCII.GetString(m.RawName); }
+                    // Siemens V16 writes Windows separators. Normalize before path and duplicate checks,
+                    // but still compare the local and central names byte for byte below.
+                    if (tiaArchive) m.Name = m.Name.Replace('\\','/');
                     string relative = m.Name.EndsWith("/", StringComparison.Ordinal) ? m.Name.Substring(0, m.Name.Length - 1) : m.Name;
                     TransferBundle.ValidateRelativePath(relative);
                     if (relative.Split('/').Length > 32 || !names.Add(relative) || m.Size > NativeXmlValidation.MaximumBytes || (total += m.Size) > 512L * 1024 * 1024)

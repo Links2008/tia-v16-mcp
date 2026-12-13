@@ -81,7 +81,13 @@ namespace SiemensMCPServer.Mcp
                 if (input.Changes == null || input.Edits == null || input.ActiveCultures == null || input.Changes.Any(c => c == null) || input.Edits.Any(e => e == null)) throw new ArgumentException("Delta arrays and operations cannot be null.");
                 if (input.TargetVersion == null) throw new ArgumentException("Target version cannot be null.");
                 if (input.TargetVersion == "V15.1") TextListDocument.RequireNativeStructureSupport(new Version(15, 1), input.Changes);
-                else if (input.TargetVersion.Length != 0) report.Add("delta.native-version", "unsupported", "Native structure policy is checked for V15.1 only.");
+                else if (input.TargetVersion == "V16")
+                {
+                    TextListDocument.RequireNativeStructureSupport(new Version(16, 0), input.Changes);
+                    foreach (var xml in new[] { input.BeforeXml, input.CandidateXml, input.ReadbackXml })
+                        if (xml != null) NativeXmlValidation.Analyze(NativeXmlValidation.SnapshotBytes(xml), "V16", true).RequirePassed();
+                }
+                else if (input.TargetVersion.Length != 0) report.Add("delta.native-version", "unsupported", "Native structure policy supports V15.1 and V16.");
                 if (input.BlankOtherNewTranslations)
                 {
                     if (string.IsNullOrWhiteSpace(input.AuthoredCulture)) throw new ArgumentException("Choose an explicit authoredCulture for the blank-other-new-translations policy.");

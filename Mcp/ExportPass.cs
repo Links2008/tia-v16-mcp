@@ -43,14 +43,20 @@ namespace SiemensMCPServer.Mcp
     internal sealed class CompileMessages
     {
         private readonly List<object> errors = new List<object>(), warnings = new List<object>(), others = new List<object>();
+        private readonly List<object> errorDetails = new List<object>(), warningDetails = new List<object>();
         public int Count { get; private set; }
-        public void Add(string state, object row)
+        public void Add(string state, object row, bool hasDescription = true)
         {
             Count++;
             var list = state == "Error" ? errors : state == "Warning" ? warnings : others;
             if (list.Count < 5000) list.Add(row);
+            if (hasDescription && list != others)
+            {
+                var details = state == "Error" ? errorDetails : warningDetails;
+                if (details.Count < 20) details.Add(row);
+            }
         }
         public object[] Ordered() => errors.Concat(warnings).Concat(others).Take(5000).ToArray();
-        public object[] Important() => errors.Concat(warnings).Take(20).ToArray();
+        public object[] Important() => errorDetails.Concat(warningDetails).Take(20).ToArray();
     }
 }

@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+
+namespace SiemensMCPServer.Extensions
+{
+    internal sealed partial class LadV16Document
+    {
+        private static readonly string[] AdditionalParts = { "PContact","NContact","Eq","Ne","Gt","Ge","Lt","Le",
+            "Move","Add","Sub","Mul","Div","Sr","Rs","SR","RS" };
+        private static readonly XNamespace InterfaceNs = "http://www.siemens.com/automation/Openness/SW/Interface/v4";
+        private IEnumerable<XElement> Sections() => block.Elements("AttributeList").Elements("Interface")
+            .Elements(InterfaceNs+"Sections").Elements(InterfaceNs+"Section");
+        private object[] InspectDeclarations() => Sections().SelectMany(s => s.Elements(InterfaceNs+"Member")
+            .Select(m => (object)new { section=(string?)s.Attribute("Name"), name=(string?)m.Attribute("Name"),
+                dataType=(string?)m.Attribute("Datatype") })).ToArray();
+
+        private void EditDeclarations(LadDeclaration[] changes)
+        {
+            if (changes == null || changes.Length > 128) throw new ArgumentException("Invalid interface edit list.");
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var edit in changes)
+            {
+                if (edit == null || edit.Name == null || !Regex.IsMatch(edit.Name,@"\A[\p{L}_][\p{L}\p{Nd}_]{0,127}\z") ||
+                    !seen.Add(edit.Name) || !new[]{"Input","Output","InOut","Static","Temp"}.Contains(edit.Section) ||
+                    edit.Section == "Static" && block.Name != "SW.Blocks.FB")
+                    throw new ArgumentException("Invalid or duplicate interface selector.");
+                var section = Sections().SingleOrDefault(s => (string?)s.Attribute("Name")==edit.Section)
+                    ?? throw new ArgumentException("Select an existing V16 interface section.");
+                var member = Sections().Elements(InterfaceNs+"Member").SingleOrDefault(m =>
+                    string.Equals((string?)m.Attribute("Name"),edit.Name,StringComparison.OrdinalIgnoreCase));
+                if (edit.Action != "remove" && !new[]{"Bool","Byte","Word","DWord","Int","DInt","SInt","UInt","UDInt","USInt","Real","LReal","Time","Char"}.Contains(edit.DataType))
+                    throw new NotSupportedException("Use an elementary data type.");
+                if (edit.Action=="add")
+                {
+                    if (member != null || edit.ExpectedDataType != "") throw new InvalidOperationException("New member already exists or has an old type.");
+                    section.Add(new XElement(InterfaceNs+"Member",new XAttribute("Name",edit.Name),new XAttribute("Datatype",edit.DataType)));
+                    continue;
+                }
+                if (member == null || member.Parent!=section || (string?)member.Attribute("Name")!=edit.Name ||
+                    (string?)member.Attribute("Datatype")!=edit.ExpectedDataType)
+                    throw new InvalidOperationException("Member or old type changed.");
+                if (member.Elements().Any(e=>e.Name!=InterfaceNs+"AttributeList" && e.Name!=InterfaceNs+"Comment") ||
+                    member.Attribute("Version")!=null || member.Attribute("MultiInstance")!=null)
+                    throw new NotSupportedException("Complex or initialized declarations must be preserved.");
+                if (edit.Action=="setType") member.SetAttributeValue("Datatype",edit.DataType);
+                else if (edit.Action=="remove")
+                {
+                    if (block.Descendants(Flg+"Component").Any(c=>string.Equals((string?)c.Attribute("Name"),edit.Name,StringComparison.OrdinalIgnoreCase)))
+                        throw new InvalidOperationException("A referenced member cannot be removed.");
+                    member.Remove();
+                }
+                else throw new ArgumentException("Unknown declaration edit.");
+            }
+        }
+
+        private static IEnumerable<XElement> TextNodes(XElement unit) => unit.Elements("ObjectList").Elements("MultilingualText")
+            .Where(t=>new[]{"Title","Comment"}.Contains((string?)t.Attribute("CompositionName")))
+            .Elements("ObjectList").Elements("MultilingualTextItem").Elements("AttributeList");
+        private static object[] InspectTexts(XElement unit) => TextNodes(unit).Select(x=>(object)new {
+            field=(string?)x.Ancestors("MultilingualText").First().Attribute("CompositionName"),
+            culture=x.Element("Culture")?.Value,text=x.Element("Text")?.Value,editable=x.Element("Text")?.HasElements==false }).ToArray();
+
+        private void EditTexts(XElement unit,LadText[] edits)
+        {
+            if (edits.Length==0) return;
+            uint id=document.Descendants().Attributes("ID").Select(a=>ObjectId(a.Value)).DefaultIfEmpty().Max();
+            string Next() => checked(++id).ToString("X",CultureInfo.InvariantCulture);
+            var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var edit in edits)
+            {
+                if (edit==null || (edit.Field!="Title" && edit.Field!="Comment") || string.IsNullOrWhiteSpace(edit.Culture) ||
+                    edit.Culture.Length>32 || edit.ExpectedText==null || edit.Text==null || edit.Text.Length>4096 ||
+                    !seen.Add(edit.Field+":"+edit.Culture)) throw new ArgumentException("Invalid or duplicate network text selector.");
+                CultureInfo.GetCultureInfo(edit.Culture);
+                XElement List(XElement parent)
+                {
+                    var list=parent.Elements("ObjectList").SingleOrDefault();
+                    if (list==null) parent.Add(list=new XElement("ObjectList"));
+                    return list;
+                }
+                var group=List(unit).Elements("MultilingualText").SingleOrDefault(t=>(string?)t.Attribute("CompositionName")==edit.Field);
+                if (group==null) List(unit).Add(group=new XElement("MultilingualText",new XAttribute("ID",Next()),new XAttribute("CompositionName",edit.Field)));
+                var row=List(group).Elements("MultilingualTextItem").SingleOrDefault(t=>
+                    string.Equals(t.Element("AttributeList")?.Element("Culture")?.Value,edit.Culture,StringComparison.OrdinalIgnoreCase));
+                if (row==null) List(group).Add(row=new XElement("MultilingualTextItem",new XAttribute("ID",Next()),new XAttribute("CompositionName","Items"),
+                    new XElement("AttributeList",new XElement("Culture",edit.Culture),new XElement("Text"))));
+                var text=row.Elements("AttributeList").Elements("Text").Single();
+                if (text.HasElements || text.HasAttributes || text.Value!=edit.ExpectedText) throw new InvalidOperationException("Network text changed or contains rich content.");
+                text.Value=edit.Text;
+            }
+        }
+
+        private static IEnumerable<(string uid,int component,int dimension,XElement value)> LiteralIndices(XElement parts)
+        {
+            foreach (var a in parts.Elements(Flg+"Access").Where(VariableScope))
+            {
+                int component=0;
+                foreach (var c in a.Elements(Flg+"Symbol").Elements(Flg+"Component"))
+                {
+                    int dimension=0;
+                    if ((string?)c.Attribute("AccessModifier")=="Array")
+                    foreach (var index in c.Elements(Flg+"Access"))
+                    {
+                        var value=ConstantValue(index);
+                        if (value!=null && index.Elements().Count()==1 && index.Element(Flg+"Constant")!.Elements(Flg+"ConstantValue").Count()==1 &&
+                            int.TryParse(value.Value, NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out _))
+                            yield return (a.Attribute("UId")!.Value,component,dimension,value);
+                        dimension++;
+                    }
+                    component++;
+                }
+            }
+        }
+        private static object[] InspectIndices(XElement parts) => LiteralIndices(parts).Select(i=>(object)new {
+            accessUid=i.uid, i.component, i.dimension,value=int.Parse(i.value.Value,CultureInfo.InvariantCulture) }).ToArray();
+        private static void EditIndices(XElement parts,LadIndex[] edits)
+        {
+            if (edits.Length==0) return;
+            var fields=LiteralIndices(parts).ToDictionary(i=>(i.uid,i.component,i.dimension),i=>i.value);
+            foreach(var e in edits)
+            {
+                if(e==null || !fields.TryGetValue((e.AccessUid,e.Component,e.Dimension),out var value))
+                    throw new ArgumentException("Expected one constant index selected by access UID, component and dimension.");
+                if(int.Parse(value.Value,CultureInfo.InvariantCulture)!=e.ExpectedValue) throw new InvalidOperationException("Old array index changed.");
+                fields.Remove((e.AccessUid,e.Component,e.Dimension));
+                value.Value=e.Value.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+    }
+}

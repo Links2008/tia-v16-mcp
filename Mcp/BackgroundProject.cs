@@ -19,6 +19,7 @@ namespace SiemensMCPServer.Mcp
     internal interface IBackgroundProject
     {
         object CreateOfflineProject(string projectName, string typeIdentifier);
+        object RetrieveOfflineProject(string archivePath, string expectedSha256);
         object FindModuleTypes(string partialTypeIdentifier);
         object ReadDeviceHardware(string deviceName);
         bool CheckDetach();
@@ -26,6 +27,13 @@ namespace SiemensMCPServer.Mcp
 
     internal sealed partial class McpTools
     {
+        [McpServerTool(Name = "tia_retrieve_offline_project", ReadOnly = false, Destructive = false,
+            Idempotent = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
+        [Description("Verify a trusted local V16 .zap16 archive and SHA-256, then retrieve and open a fresh isolated copy under the artifact root in a new headless TIA instance. Requires --allow-writes. Never opens the source project in place. Save before detaching.")]
+        public Task<CallToolResult> RetrieveOfflineProject(string archivePath, string expectedSha256,
+            IProgress<ProgressNotificationValue> progress, CancellationToken token) =>
+            Result(progress, () => runtime.Invoke(s => ((IBackgroundProject)s).RetrieveOfflineProject(archivePath, expectedSha256), token, writes: true));
+
         [McpServerTool(Name = "tia_create_offline_project", ReadOnly = false, Destructive = false,
             Idempotent = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("Create a new V16 project in a unique folder under the artifact root using a dedicated TIA instance without UI. Supply a project name and one full OrderNumber: identifier or an empty identifier for an empty project. Requires --allow-writes. Save before detaching or exiting. Exiting closes this private instance and loses unsaved edits.")]
@@ -101,6 +109,57 @@ namespace SiemensMCPServer.Mcp
             var provider = project!.HwUtilities.Find("ModuleInformationProvider") as ModuleInformationProvider
                 ?? throw new NotSupportedException("ModuleInformationProvider is unavailable.");
             return new { partialTypeIdentifier, typeIdentifiers = provider.FindModuleTypes(partialTypeIdentifier) };
+        }
+
+        public object RetrieveOfflineProject(string archivePath, string expectedSha256)
+        {
+            if (portal != null) throw new InvalidOperationException("Detach the current session first.");
+            if (typeof(Project).Assembly.GetName().Version.Major != 16) throw new NotSupportedException("Requires V16.");
+            var guard = safeguards();
+            if (!guard.AllowReopen || guard.RequiredProjectPath.Length != 0)
+                throw new InvalidOperationException("A new isolated project is outside the allowed project scope.");
+            if (archivePath == null || !Regex.IsMatch(archivePath,@"\A[A-Za-z]:[\\/]") || archivePath.Substring(2).Contains(':') ||
+                !string.Equals(Path.GetExtension(archivePath),".zap16",StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Supply a local absolute .zap16 archive path.");
+            var input = new FileInfo(archivePath);
+            if (input.Length > 600L*1024*1024 || (input.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Unsupported archive size or link.");
+            var root = new DirectoryInfo(Path.Combine(artifactRoot,"projects",Guid.NewGuid().ToString("N").Substring(0,16)));
+            if (root.Exists) throw new IOException("Archive staging directory exists.");
+            root.Create();
+            var snapshot = Path.Combine(root.FullName,"input.zap16");
+            var destination = new DirectoryInfo(Path.Combine(root.FullName,"restored"));
+            bool staged = false;
+            try
+            {
+                using (var from = input.OpenRead())
+                using (var to = new FileStream(snapshot,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    staged = true;
+                    if (from.Length > 600L*1024*1024) throw new InvalidDataException("Archive too large.");
+                    from.CopyTo(to);
+                }
+                using (File.Open(snapshot,FileMode.Open,FileAccess.Read,FileShare.Read))
+                {
+                    V16Archive.Verify(snapshot,expectedSha256);
+                    if (destination.Exists) throw new IOException("Restore destination already exists.");
+                    destination.Create();
+                    portal = new TiaPortal(TiaPortalMode.WithoutUserInterface);
+                    ownsPortal = true;
+                    processId = portal.GetCurrentProcess().Id;
+                    project = portal.Projects.Retrieve(new FileInfo(snapshot),destination);
+                }
+                projectPath = Path.GetFullPath(project.Path.FullName);
+                if (!projectPath.StartsWith(destination.FullName+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
+                    !projectPath.EndsWith(".ap16",StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Unexpected retrieved project path.");
+                safeguards().RequireProject(projectPath);
+                hmis = HmiCatalog.Discover(project,includeUnified:true);
+                ResetWorkflows();
+                return Status();
+            }
+            catch { Dispose(); throw; }
+            finally { if (staged) File.Delete(snapshot); }
         }
 
         public object CreateOfflineProject(string projectName, string typeIdentifier)

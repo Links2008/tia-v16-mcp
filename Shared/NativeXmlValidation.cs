@@ -49,6 +49,8 @@ namespace SiemensMCPServer
     internal static class NativeXmlValidation
     {
         public const int MaximumBytes = 64 * 1024 * 1024;
+        public static string ClassicProfile(Version api) => api.Major == 16 ? "V16"
+            : api.Major == 15 && api.Minor == 1 ? "V15.1" : "";
         private static readonly Regex Declaration = new Regex(@"\A<\?xml\s+[^?]{0,4096}\?>", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         private static readonly Regex EncodingField = new Regex("\\bencoding\\s*=\\s*(['\"])([^'\"]+)\\1", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
@@ -93,9 +95,9 @@ namespace SiemensMCPServer
             }
             catch (XmlException ex) { report.Add("xml.well-formed", "failed", ex.Message, "line " + ex.LineNumber + ":" + ex.LinePosition); return report; }
             if (!textListMetadata) return report;
-            if (targetVersion != "V15.1") report.Add("metadata.profile", "unsupported", "The native TextLists metadata profile is scoped to V15.1; other target versions require separate acceptance.", "/Document/Engineering");
+            if (targetVersion != "V15.1" && targetVersion != "V16") report.Add("metadata.profile", "unsupported", "Classic TextLists metadata supports V15.1 and V16.", "/Document/Engineering");
             var root = document.Root;
-            if (root?.Name != "Document" || root.Element("Engineering")?.Attribute("version")?.Value != targetVersion)
+            if (root?.Name != "Document" || root.Elements("Engineering").Count() != 1 || root.Element("Engineering")?.Attribute("version")?.Value != targetVersion)
                 report.Add("metadata.engineering", "failed", "Expected an Openness Document with the exact selected Engineering version.", "/Document/Engineering");
             else report.Add("metadata.engineering", "passed", "Engineering metadata matches the selected version.", "/Document/Engineering");
             try
@@ -118,10 +120,10 @@ namespace SiemensMCPServer
                     report.Add("metadata.link-order", "failed", "LinkList must precede ObjectList; native links can otherwise be lost.", Location(node));
                 if (node.Name == "Text" && node.Parent?.Name == "AttributeList" && node.Parent.Parent?.Name == "MultilingualTextItem"
                     && !string.IsNullOrEmpty(node.Value) && (node.Elements("body").Count() != 1 || !node.Element("body")!.Elements("p").Any()))
-                    report.Add("metadata.native-text", "failed", "Nonempty V15.1 screen/list text needs native body/p markup; empty translations remain empty.", Location(node));
+                    report.Add("metadata.native-text", "failed", "Nonempty classic text requires native body/p markup.", Location(node));
             }
             foreach (string rule in new[] { "metadata.link-order", "metadata.native-text" })
-                if (!report.Checks.Any(c => c.Id == rule)) report.Add(rule, "passed", "Known V15.1 metadata condition satisfied.");
+                if (!report.Checks.Any(c => c.Id == rule)) report.Add(rule, "passed", "Classic metadata condition satisfied.");
             var companions = new List<string>();
             foreach (var node in document.Descendants().Where(e => string.Equals((string?)e.Attribute("external"), "path", StringComparison.OrdinalIgnoreCase)))
             {

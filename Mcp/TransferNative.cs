@@ -121,8 +121,8 @@ namespace SiemensMCPServer.Mcp
         private static void ValidateTextList(string file)
         {
             var version = typeof(Project).Assembly.GetName().Version;
-            bool known = version.Major == 15 && version.Minor == 1;
-            NativeXmlValidation.Analyze(File.ReadAllBytes(file), known ? "V15.1" : "", known).RequirePassed();
+            var profile = NativeXmlValidation.ClassicProfile(version);
+            NativeXmlValidation.Analyze(File.ReadAllBytes(file), profile, profile.Length != 0).RequirePassed();
         }
     }
 }

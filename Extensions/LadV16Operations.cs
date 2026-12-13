@@ -24,12 +24,25 @@ namespace SiemensMCPServer.Extensions
                     accessUid = uid, expectedValue = new { type = "string", maxLength = 4096 }, value = new { type = "string", minLength = 1, maxLength = 4096, description = "保留原 ConstantType；数值/时间语法及范围仍需 V16 编译器验证。" }
                 } } };
             properties["expectedSha256"] = new { type = "string", pattern = "^[0-9a-f]{64}$", description = "完整输入 XML 字符串的 UTF-8 SHA-256。" };
-            properties["networks"] = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "object", additionalProperties = false,
+            var text = new { type = "string" };
+            var index = new { type = "integer", minimum = 0 };
+            var integer = new { type = "integer" };
+            var indices = new { type = "array", maxItems = 512, items = new { type = "object", additionalProperties = false,
+                required = new[] { "accessUid", "component", "dimension", "expectedValue", "value" },
+                properties = new { accessUid = uid, component = index, dimension = index, expectedValue = integer, value = integer } } };
+            var texts = new { type = "array", maxItems = 512, items = new { type = "object", additionalProperties = false,
+                required = new[] { "field", "culture", "expectedText", "text" },
+                properties = new { field = new { type = "string", @enum = new[]{"Title","Comment"} }, culture = text, expectedText = text, text } } };
+            properties["declarations"] = new { type = "array", maxItems = 128, items = new { type = "object", additionalProperties = false,
+                required = new[] { "action", "section", "name" },
+                properties = new { action = new { type = "string", @enum = new[]{"add","setType","remove"} },
+                    section = new { type = "string", @enum = new[]{"Input","Output","InOut","Static","Temp"} }, name = text, expectedDataType = text, dataType = text } } };
+            properties["networks"] = new { type = "array", minItems = operation == "edit_lad_v16" ? 0 : 1, maxItems = 128, items = new { type = "object", additionalProperties = false,
                 required = new[] { "networkId" }, properties = new {
-                    networkId = new { type = "string", minLength = 1, maxLength = 8, description = "原生网络 ID。build 可重复选择同一模板；edit 不可重复。" }, symbols, constants, instances
+                    networkId = new { type = "string", minLength = 1, maxLength = 8, description = "原生网络 ID。build 可重复选择同一模板；edit 不可重复。" }, symbols, constants, instances, indices, texts
                 } } };
             if (operation == "edit_lad_v16") return new { type = "object", additionalProperties = false, required = new[] { "xml", "expectedSha256", "networks" }, properties };
-            properties["name"] = new { type = "string", minLength = 1, maxLength = 128, description = "生成块的名称；接口结构保持模板原样。" };
+            properties["name"] = new { type = "string", minLength = 1, maxLength = 128, description = "生成块的名称，接口变更必须显式声明。" };
             properties["number"] = new { type = "integer", minimum = 1, maximum = 65535, description = "生成块的块号，仍须检查工程内冲突与 CPU 限制。" };
             return new { type = "object", additionalProperties = false, required = new[] { "xml", "expectedSha256", "name", "number", "networks" }, properties };
         }
@@ -42,11 +55,11 @@ namespace SiemensMCPServer.Extensions
                 case "build_lad_v16":
                     var build = ExtensionWire.Parse<LadV16BuildInput>(input);
                     var template = new LadV16Document(build.Xml); template.RequireHash(build.ExpectedSha256);
-                    return ExtensionWire.Json(template.Build(build.Name, build.Number, build.Networks));
+                    return ExtensionWire.Json(template.Build(build.Name, build.Number, build.Networks, build.Declarations));
                 case "edit_lad_v16":
                     var edit = ExtensionWire.Parse<LadV16EditInput>(input);
                     var document = new LadV16Document(edit.Xml); document.RequireHash(edit.ExpectedSha256);
-                    return ExtensionWire.Json(document.Edit(edit.Networks));
+                    return ExtensionWire.Json(document.Edit(edit.Networks, edit.Declarations));
                 default: throw new ArgumentException("未知 LAD V16 操作。");
             }
         }

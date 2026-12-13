@@ -37,7 +37,7 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\v16') -Destination $Destinatio
 foreach ($name in @('Start-V16.ps1', 'Test-V16Environment.ps1', 'Write-ComfortPackage.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Destination
 }
-$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = $(if ($Mode -eq 'Native') { '0.16.3-preview' } else { '0.15.0' }); mode = $Mode; targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
+$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = '0.16.4-preview'; mode = $Mode; targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
 [IO.File]::WriteAllText((Join-Path $Destination 'v16-build.json'), ($info | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 Write-Output ('构建完成：' + $Destination)
 Write-Output '此结果仅代表代码构建完成，原生工程编译需另行验收。'

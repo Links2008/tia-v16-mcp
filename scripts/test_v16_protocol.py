@@ -16,6 +16,43 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def invoke(self, operation, payload):
         return self.success(self.analyze(json.dumps(payload, ensure_ascii=False), operation))
 
+    def test_second_batch_templates_over_stdio(self):
+        files = sorted((Path(__file__).parent / "fixtures/v16/lad").glob("*.xml"))
+        self.assertEqual(18, len(files))
+        for file in files:
+            with self.subTest(template=file.name):
+                xml = file.read_text(encoding="utf-8-sig")
+                before = self.invoke("inspect_lad_v16", {"xml": xml})
+                net, = before["networks"]
+                self.assertTrue(net["templateEditable"])
+                change = {"networkId": net["networkId"], "texts": [
+                    {"field": "Title", "culture": "zh-CN", "expectedText": "", "text": "测试 " + file.stem}]}
+                if file.stem == "Array":
+                    index, = net["indices"]
+                    change["indices"] = [{**index, "expectedValue": index["value"], "value": 2}]
+                edited = self.invoke("edit_lad_v16", {"xml": xml, "expectedSha256": before["sha256"],
+                    "networks": [change], "declarations": [
+                        {"action": "add", "section": "Temp", "name": "SampleValue", "dataType": "DInt"}]})
+                self.assertFalse(edited["nativeCompileVerified"])
+                self.assertEqual("测试 " + file.stem, edited["inspection"]["networks"][0]["texts"][0]["text"])
+                self.assertIn("SampleValue", edited["xml"])
+                if file.stem == "Array":
+                    self.assertEqual(2, edited["inspection"]["networks"][0]["indices"][0]["value"])
+
+    def test_interface_only_changes_require_exact_type_and_reject_used_members(self):
+        xml = (Path(__file__).parent / "fixtures/v16/lad/Move.xml").read_text(encoding="utf-8-sig")
+        def edit(source, declaration):
+            return self.analyze(json.dumps({"xml": source, "expectedSha256": hashlib.sha256(source.encode()).hexdigest(),
+                "networks": [], "declarations": [declaration]}), "edit_lad_v16")
+        member = {"section": "Temp", "name": "Scratch"}
+        first = self.success(edit(xml, {**member, "action": "add", "dataType": "Int"}))["xml"]
+        second = self.success(edit(first, {**member, "action": "setType", "expectedDataType": "Int", "dataType": "DInt"}))["xml"]
+        self.assertTrue(edit(second, {**member, "action": "remove", "expectedDataType": "Int"}).get("isError"))
+        final = self.success(edit(second, {**member, "action": "remove", "expectedDataType": "DInt"}))
+        self.assertNotIn("Scratch", final["xml"])
+        self.assertTrue(edit(xml, {"action": "remove", "section": "Input", "name": "ValueA",
+                                   "expectedDataType": "Int"}).get("isError"))
+
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])

@@ -211,8 +211,8 @@ namespace SiemensMCPServer.Mcp
             var candidate = new TextListDocument(candidateXml);
             if (candidate.Name != listName) throw new InvalidOperationException("Candidate text-list name does not match the target.");
             byte[] candidateBytes = new UTF8Encoding(false, true).GetBytes(candidateXml);
-            bool v151 = typeof(Project).Assembly.GetName().Version.Major == 15 && typeof(Project).Assembly.GetName().Version.Minor == 1;
-            var preflight = NativeXmlValidation.Analyze(candidateBytes, v151 ? "V15.1" : "", v151);
+            string profile = NativeXmlValidation.ClassicProfile(typeof(Project).Assembly.GetName().Version);
+            var preflight = NativeXmlValidation.Analyze(candidateBytes, profile, profile.Length != 0);
             textListImportStaging = new NativeStagingReport { State = preflight.CanPublish ? "staging-preparation; not-dispatched" : "preflight-failed", Preflight = preflight };
             preflight.RequirePassed();
             string evidence = Path.Combine(artifactRoot, "text-list-imports", Guid.NewGuid().ToString("N"));
@@ -221,7 +221,7 @@ namespace SiemensMCPServer.Mcp
             textListImportStaging = stage.Report; stage.Report.EvidenceDirectory = evidence;
             try
             {
-                stage.Write(candidateBytes, v151 ? "V15.1" : "", v151);
+                stage.Write(candidateBytes, profile, profile.Length != 0);
                 using (var exclusive = portal!.ExclusiveAccess("Codex HMI text-list edit"))
                 {
                     CheckProject();
@@ -309,7 +309,9 @@ namespace SiemensMCPServer.Mcp
             foreach (var message in source)
             {
                 var state = message.State.ToString();
-                destination.Add(state, new { state, message.Description, message.Path, message.ErrorCount, message.WarningCount });
+                var description = message.Description;
+                destination.Add(state, new { state, description, message.Path, message.ErrorCount, message.WarningCount },
+                    !string.IsNullOrWhiteSpace(description));
                 AddMessages(message.Messages, destination);
             }
         }
@@ -402,8 +404,8 @@ namespace SiemensMCPServer.Mcp
                 toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly), projectModifiedAtPreview = project?.IsModified },
                 nativeValidation: bytes => {
                     Version api = typeof(Project).Assembly.GetName().Version;
-                    bool v151 = api.Major == 15 && api.Minor == 1;
-                    return NativeXmlValidation.Analyze(bytes, v151 ? "V15.1" : "", v151);
+                    string profile = NativeXmlValidation.ClassicProfile(api);
+                    return NativeXmlValidation.Analyze(bytes, profile, profile.Length != 0);
                 });
             unifiedWorkflow = new UnifiedEditWorkflow(this, Path.Combine(sessionRoot, "unified"), features, safeguards);
             engineeringWorkflow = new EngineeringWorkflow(this, Path.Combine(sessionRoot, "engineering"), safeguards);

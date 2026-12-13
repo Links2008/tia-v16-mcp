@@ -94,6 +94,16 @@ public class V16OptimizationTests
         Assert.Equal(new object[]{"E","W"},rows.Ordered().Take(2));
     }
     [Fact]
+    public void DiagnosticSummaryKeepsActualDetailsAheadOfParentContainers()
+    {
+        var rows = new CompileMessages();
+        for(int i=0;i<45;i++) rows.Add("Error", "container", false);
+        rows.Add("Warning","warning",true);
+        rows.Add("Error","detail",true);
+        Assert.Equal(new object[]{"detail","warning"},rows.Important().Take(2));
+        Assert.Equal(47,rows.Count);
+    }
+    [Fact]
     public void HeartbeatEndsWhenTheOperationReturns()
     {
         using var hit = new ManualResetEventSlim();

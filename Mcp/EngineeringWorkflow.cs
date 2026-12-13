@@ -40,6 +40,8 @@ namespace SiemensMCPServer.Mcp
         public string? SourceBlock { get; set; }
         public int? SourceBlockNumber { get; set; }
         public string? SourceInventory { get; set; }
+        public SourcePlacement? Placement { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public object? OriginalSource { get; set; }
     }
     internal sealed class EngineeringWorkflow
     {
@@ -116,13 +118,14 @@ namespace SiemensMCPServer.Mcp
         public EngineeringWorkflow(IEngineeringBackend backend, string root, Func<SafeguardSettings>? settings = null, Func<DateTime>? utcNow = null) { this.backend = backend; this.root = root; policy = new PreviewPolicy(settings, utcNow); }
         public object Preview(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits = null,
             string nativeType = "", CreationArgument[]? arguments = null, string sourceDirectory = "", bool overwrite = false,
-            Action<EngineeringPlan, string>? exportBefore = null)
+            Action<EngineeringPlan, string>? exportBefore = null, SourcePlacement? placement = null)
         {
             policy.RequireCapacity(pending, item => item.Created, item => item.Expires);
             var before = backend.ReadEngineering(targetId, path);
             if (before.Fingerprint != fingerprint) throw new InvalidOperationException("Object changed; read it again.");
             if (before.Errors.Length != 0) throw new InvalidOperationException("Object inspection is incomplete: " + string.Join("; ", before.Errors));
-            var plan = new EngineeringPlan { Action = action, Before = before, NativeType = nativeType, Arguments = arguments ?? Array.Empty<CreationArgument>(), Overwrite = overwrite };
+            if (placement != null && action != "source") throw new ArgumentException("Placement requires a source plan.");
+            var plan = new EngineeringPlan { Action = action, Before = before, NativeType = nativeType, Arguments = arguments ?? Array.Empty<CreationArgument>(), Overwrite = overwrite, Placement = placement };
             switch (action)
             {
                 case "edit": plan.Candidate = before.Edit(edits!); break;
@@ -158,7 +161,9 @@ namespace SiemensMCPServer.Mcp
             var item = new Pending { Plan = plan, Hash = hash, Created = policy.Now, Expires = policy.Expires };
             var report = new { planId = id, action, targetId, path, candidateSha256 = hash, beforeFingerprint = before.Fingerprint,
                 changes = edits, nativeType, arguments = plan.Arguments, overwrite, files, importOperations, artifactDirectory = plan.Directory, sourceBlock = plan.SourceBlock,
-                nativeImportScope = action == "source" ? "Offline native source generation. May replace the blocks declared in the reviewed source; retains the external source in the project."
+                sourceOptions = plan.Placement,
+                nativeImportScope = placement != null ? "Generate the reviewed declaration in the selected group. Check sourceOptions for external source replacement or removal."
+                    : action == "source" ? "Offline native source generation. May replace the blocks declared in the reviewed source; retains the external source in the project."
                     : HasFiles(action) ? "Native resource import. Unified directory imports can replace the entire exported composition. Review all candidate files and native scope." : null,
                 expiresUtc = item.Expires, projectSaved = false, nativeWriteAcceptance = "pending" };
             File.WriteAllText(Path.Combine(plan.Directory, "preview.json"), JsonSerializer.Serialize(report, JsonDefaults.Options), new UTF8Encoding(false));
@@ -172,6 +177,8 @@ namespace SiemensMCPServer.Mcp
             var guards = policy.Current;
             if (!guards.AllowApply) throw new InvalidOperationException("Apply is disabled in Safeguards.");
             if (plan.Action == "delete" && !guards.AllowDelete) throw new InvalidOperationException("Delete is disabled in Safeguards.");
+            if (plan.Placement != null && (plan.Placement.ReplaceExistingSource || plan.Placement.CleanupSourceAfterGenerate) && !guards.AllowDelete)
+                throw new InvalidOperationException("External source deletion is disabled in Safeguards.");
             if (plan.Overwrite && !guards.AllowOverwrite) throw new InvalidOperationException("Overwrite is disabled in Safeguards.");
             if (plan.Action == "source" && PlcSourceFiles.Read(Path.Combine(plan.Directory, "candidate-files")).AllowBlockReplacement && !guards.AllowSourceReplacement)
                 throw new InvalidOperationException("PLC source block replacement is disabled in Safeguards.");

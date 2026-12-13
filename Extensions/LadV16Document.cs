@@ -11,7 +11,7 @@ namespace SiemensMCPServer.Extensions
     {
         internal static readonly XNamespace Flg = "http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4";
         private static readonly string[] BasicParts = { "Contact", "Coil", "SCoil", "RCoil", "O" };
-        private static readonly string[] TemplateParts = { "TON", "TOF", "TP", "CTU", "CTD", "CTUD" };
+        private static readonly string[] TemplateParts = { "TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG" };
         private readonly XDocument document;
         private readonly XElement block;
         private readonly XElement[] networks;
@@ -123,13 +123,13 @@ namespace SiemensMCPServer.Extensions
             else if (BasicParts.Contains(part) && !new[] { "in", "out", "operand" }.Contains(pin)) throw new ArgumentException("基础指令端口无效: " + part + "." + pin);
         }
         private static string[] UnknownParts(XElement net) => net.Element(Flg + "Parts")!.Elements().Where(e =>
-            e.Name == Flg + "Part" && !BasicParts.Concat(TemplateParts).Contains((string?)e.Attribute("Name") ?? "") ||
+            e.Name == Flg + "Part" && !BasicParts.Concat(TemplateParts).Concat(AdditionalParts).Contains((string?)e.Attribute("Name") ?? "") ||
             e.Name == Flg + "Call" && !new[] { "FC", "FB" }.Contains((string?)e.Element(Flg + "CallInfo")?.Attribute("BlockType") ?? ""))
             .Select(e => (string?)e.Attribute("Name") ?? "Call:" + (string?)e.Element(Flg + "CallInfo")?.Attribute("BlockType")).Distinct().ToArray();
         internal object Inspect() => new {
             format = "tia-lad-v16-inspection-v1", engineeringVersion = "V16", sha256 = SourceSha256,
             blockType = block.Name.LocalName, name = block.Element("AttributeList")!.Element("Name")!.Value,
-            networks = networks.Select(InspectNetwork).ToArray(), nativeCompileVerified = false,
+            declarations = InspectDeclarations(), networks = networks.Select(InspectNetwork).ToArray(), nativeCompileVerified = false,
             validationScope = "离线结构及基础端口检查；不是完整 XSD、符号类型或 Siemens 编译验证。"
         };
         private static object InspectNetwork(XElement unit)
@@ -137,11 +137,13 @@ namespace SiemensMCPServer.Extensions
             if (IsEmpty(unit)) return new {
                 networkId = (string?)unit.Attribute("ID"), empty = true, templateEditable = false,
                 unknownParts = Array.Empty<string>(), requiresNativePortValidation = false,
-                symbols = Array.Empty<object>(), constants = Array.Empty<object>(), instances = Array.Empty<object>(), instructions = Array.Empty<object>()
+                symbols = Array.Empty<object>(), constants = Array.Empty<object>(), instances = Array.Empty<object>(), instructions = Array.Empty<object>(),
+                indices = Array.Empty<object>(), texts = InspectTexts(unit)
             };
             var net = Network(unit); var parts = net.Element(Flg + "Parts")!; var unknown = UnknownParts(net);
             return new {
                 networkId = (string?)unit.Attribute("ID"), empty = false, templateEditable = unknown.Length == 0, unknownParts = unknown,
+                indices = InspectIndices(parts), texts = InspectTexts(unit),
                 requiresNativePortValidation = parts.Elements().Any(p => p.Name == Flg + "Call" || p.Name == Flg + "Part" && !BasicParts.Contains((string?)p.Attribute("Name") ?? "")),
                 symbols = parts.Elements(Flg + "Access").Where(a => a.Element(Flg + "Symbol") != null).Select(a => new {
                     accessUid = (string?)a.Attribute("UId"), scope = (string?)a.Attribute("Scope"),
@@ -182,7 +184,7 @@ namespace SiemensMCPServer.Extensions
         {
             if (!string.Equals(expected, SourceSha256, StringComparison.Ordinal)) throw new InvalidOperationException("输入 XML 已变化；请重新检查后使用返回的 SHA-256。");
         }
-        internal object Build(string name, int number, LadV16NetworkChange[] changes)
+        internal object Build(string name, int number, LadV16NetworkChange[] changes, LadDeclaration[] declarations)
         {
             Name(name);
             if (number < 1 || number > 65535) throw new ArgumentException("块号必须在 1..65535；CPU 的实际限制仍由原生编译确认。");
@@ -212,20 +214,23 @@ namespace SiemensMCPServer.Extensions
             var attributes = block.Element("AttributeList")!;
             var numberField = attributes.Element("Number") ?? throw new ArgumentException("原生模板缺少块号字段。");
             attributes.Element("Name")!.Value = name; numberField.Value = number.ToString(CultureInfo.InvariantCulture);
+            EditDeclarations(declarations);
             return Result();
         }
-        internal object Edit(LadV16NetworkChange[] changes)
+        internal object Edit(LadV16NetworkChange[] changes, LadDeclaration[] declarations)
         {
-            ValidateChanges(changes);
+            if (changes == null || changes.Length != 0 || declarations == null || declarations.Length == 0) ValidateChanges(changes!);
             if (changes.Select(c => c.NetworkId).Distinct(StringComparer.Ordinal).Count() != changes.Length) throw new ArgumentException("同一网络不能在一次修改中重复出现。");
             foreach (var change in changes) Apply(FindNetwork(change.NetworkId), change);
+            EditDeclarations(declarations);
             return Result();
         }
         private static void ValidateChanges(LadV16NetworkChange[] changes)
         {
             if (changes == null || changes.Length == 0 || changes.Length > 128 || changes.Any(c => c == null)) throw new ArgumentException("一次需要 1 至 128 个明确网络。");
             foreach (var c in changes)
-                if (c.Symbols == null || c.Constants == null || c.Instances == null || c.Symbols.Length + c.Constants.Length + c.Instances.Length > 512) throw new ArgumentException("网络参数不能为空数组值 null，或超过 512 项。");
+                if (c.Symbols == null || c.Constants == null || c.Instances == null || c.Texts == null || c.Indices == null ||
+                    c.Symbols.Length + c.Constants.Length + c.Instances.Length + c.Texts.Length + c.Indices.Length > 512) throw new ArgumentException("网络参数不能为空数组值 null，或超过 512 项。");
         }
         private object Result()
         {
@@ -235,7 +240,7 @@ namespace SiemensMCPServer.Extensions
                 inspection = validated.Inspect(), nativeCompileVerified = false,
                 nextStep = "候选需要在 V16 工程副本中导入、编译和读回。实例 DB、符号与类型仍须实际工程确认。" };
         }
-        private static void Apply(XElement unit, LadV16NetworkChange change)
+        private void Apply(XElement unit, LadV16NetworkChange change)
         {
             if (IsEmpty(unit)) throw new NotSupportedException("空 LAD 网络可以原样保留，但不能作为逻辑生成或参数编辑模板。");
             var net = Network(unit); var parts = net.Element(Flg + "Parts")!;
@@ -243,6 +248,8 @@ namespace SiemensMCPServer.Extensions
             if (unknown.Length != 0) throw new NotSupportedException("选中网络含未知指令，只支持原样保留: " + string.Join(", ", unknown));
             if (change.Symbols.Any(c => c == null) || change.Constants.Any(c => c == null) || change.Instances.Any(c => c == null)) throw new ArgumentException("替换项不能为 null。");
             var edits = new HashSet<string>(StringComparer.Ordinal);
+            EditIndices(parts, change.Indices);
+            EditTexts(unit, change.Texts);
             foreach (var symbol in change.Symbols)
             {
                 var access = FindPart(parts, symbol.AccessUid, true);

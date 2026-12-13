@@ -214,6 +214,7 @@ namespace SiemensMCPServer.Mcp
                             break;
                         case "source":
                             result = GeneratePlcSource(plan);
+                            if (plan.Placement != null) break; // Native source readback verified inside ApplyPlacement.
                             if (plan.SourceBlock != null) ExportSourceBaseline(plan, Path.Combine(plan.Directory, "after-export"), true);
                             else ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
                             break;

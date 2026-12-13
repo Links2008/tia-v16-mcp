@@ -73,6 +73,8 @@ namespace SiemensMCPServer.Mcp
             return PreviewPlc("import", plcId, path, fingerprint, null, "", null, directory, overwrite);
         }
         public object PreviewPlcSource(string plcId, string fingerprint, string name, string language, string code, bool allowBlockReplacement)
+            => PreviewSourceCore(plcId,fingerprint,name,language,code,allowBlockReplacement,null);
+        private object PreviewSourceCore(string plcId, string fingerprint, string name, string language, string code, bool allowBlockReplacement, SourcePlacement? placement)
         {
             FindPlcReference(plcId);
             var requested = new PlcSourceInput { Name = name, Language = language, Code = code, AllowBlockReplacement = allowBlockReplacement };
@@ -85,7 +87,8 @@ namespace SiemensMCPServer.Mcp
             CheckProject();
             using (portal!.ExclusiveAccess("Preview offline PLC source"))
                 return engineeringWorkflow!.Preview("source", plcId, "", fingerprint, sourceDirectory: directory,
-                    overwrite: true, exportBefore: (plan, path) => ExportSourceBaseline(plan, path, false));
+                    overwrite: true, exportBefore: placement == null ? (plan, path) => ExportSourceBaseline(plan, path, false) : null,
+                    placement: placement);
         }
         private object ValidatePlcSource(EngineeringPlan plan, string directory)
         {
@@ -93,6 +96,7 @@ namespace SiemensMCPServer.Mcp
             if (plan.Before.Path != "") throw new ArgumentException("Source generation requires the PLC root fingerprint.");
             var source = PlcSourceFiles.Read(directory);
             var software = (PlcSoftware)reference.Software;
+            if (plan.Placement != null) return ValidatePlacement(plan,software,source);
             if (software.ExternalSourceGroup.ExternalSources.Find(source.Name) != null) throw new InvalidOperationException("An external source with this name already exists; choose a new name.");
             return new { source.Name, source.Language, source.Code, source.AllowBlockReplacement, nativeScope = "Generate declared blocks/types in the PLC's default groups; retain the new external source. Compile the PLC separately." };
         }
@@ -102,6 +106,7 @@ namespace SiemensMCPServer.Mcp
             ValidatePlcSource(plan, directory);
             var source = PlcSourceFiles.Read(directory);
             var software = (PlcSoftware)FindPlcReference(plan.Before.TargetId).Software;
+            if (plan.Placement != null) return ApplyPlacement(plan,software,source,directory);
             var native = software.ExternalSourceGroup.ExternalSources.CreateFromFile(source.Name, Path.Combine(directory, source.FileName));
             var generated = native.GenerateBlocksFromSource(GenerateBlockOption.None);
             if (generated == null || generated.Count == 0) throw new InvalidOperationException("Source generation produced no objects; transaction not committed.");

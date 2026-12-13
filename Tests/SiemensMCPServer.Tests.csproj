@@ -76,6 +76,7 @@
     <Compile Include="../Mcp/TransferBundle.cs" Link="TransferBundle.cs" />
     <Compile Include="../Mcp/TransferManifest.cs" Link="TransferManifest.cs" />
     <Compile Include="../Mcp/TransferZip.cs" Link="TransferZip.cs" />
+    <Compile Include="../Mcp/V16Archive.cs" Link="V16Archive.cs" />
     <Compile Include="../Mcp/TextListBundlePreparation.cs" Link="TextListBundlePreparation.cs" />
     <Compile Include="../Mcp/ClassicXmlDocument.cs" Link="ClassicXmlDocument.cs" />
     <Compile Include="../Mcp/ClassicXmlBehaviors.cs" Link="ClassicXmlBehaviors.cs" />

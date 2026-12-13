@@ -78,8 +78,13 @@ class Client:
         self.request('initialize', {'protocolVersion': '2025-11-25', 'capabilities': {},
                                     'clientInfo': {'name': 'v16-native-acceptance', 'version': '1'}})
         self.request('notifications/initialized', {}, True)
-        names = [entry['name'] for entry in self.request('tools/list', {})['tools']]
+        tools = self.request('tools/list', {})['tools']
+        names = [entry['name'] for entry in tools]
+        schema = next(t['inputSchema'] for t in tools if t['name']=='plc_preview_generate_source')
+        options = {'replaceExistingSource', 'cleanupSourceAfterGenerate', 'targetGroup'}
+        assert options <= schema['properties'].keys() and not options.intersection(schema.get('required', []))
         assert 'tia_create_offline_project' in names, 'Native headless project tool missing'
+        assert 'tia_retrieve_offline_project' in names
         assert 'tia_find_module_types' in names
         assert 'tia_read_device_hardware' in names
         unsupported = {'tia_verify_coupled_scenarios','hmi_read_interactions','hmi_preview_interactions',
@@ -195,6 +200,9 @@ def preflight():
         denied = client.request('tools/call', {'name': 'tia_create_offline_project',
                                 'arguments': {'projectName': '../invalid', 'typeIdentifier': ''}})
         assert denied.get('isError') and 'Writes are disabled' in str(denied), denied
+        denied = client.request('tools/call', {'name': 'tia_retrieve_offline_project',
+                                'arguments': {'archivePath': 'bad.zap16', 'expectedSha256': '0' * 64}})
+        assert denied.get('isError') and 'Writes are disabled' in str(denied), denied
         detached = client.request('tools/call', {'name': 'tia_read_device_hardware',
                                  'arguments': {'deviceName': 'Test'}})
         assert detached.get('isError') and 'Attach to a project first' in str(detached), detached
@@ -204,6 +212,41 @@ def preflight():
         def inspect(module, operation, **payload):
             return client.call('tia_read_extension', module=module, operation=operation,
                                argumentsJson=json.dumps(payload, ensure_ascii=False))['data']
+        generated = output / 'lad'
+        generated.mkdir()
+        for file in sorted((fixtures / 'lad').glob('*.xml')):
+            xml = file.read_text('utf-8-sig')
+            info = inspect('plc', 'inspect_lad_v16', xml=xml)
+            net, = info['networks']
+            assert net['templateEditable'] and not net['unknownParts'], file
+            change = {'networkId': net['networkId'], 'texts': [
+                {'field': 'Title', 'culture': 'zh-CN', 'expectedText': '', 'text': '测试 ' + file.stem},
+                {'field': 'Comment', 'culture': 'zh-CN', 'expectedText': '', 'text': 'V16 demo'}]}
+            if file.stem == 'Array':
+                index, = net['indices']
+                change['indices'] = [{**index, 'expectedValue': index['value'], 'value': 2}]
+            declarations = [{'action':'add', 'section':section, 'name':'Extra' + section, 'dataType':'Int'}
+                            for section in ['Input','Output','InOut','Temp'] + (['Static'] if info['blockType']=='SW.Blocks.FB' else [])]
+            result = inspect('plc','edit_lad_v16',xml=xml,expectedSha256=info['sha256'],
+                             networks=[change],declarations=declarations)
+            assert not result['nativeCompileVerified']
+            assert result['sha256'] == hashlib.sha256(result['xml'].encode()).hexdigest()
+            (generated / file.name).write_text(result['xml'],encoding='utf-8')
+        assert len(list(generated.glob('*.xml'))) == 18
+        report['ladTemplates'] = 18
+        import base64
+        validation = inspect('comfort','validate_native_text_list',targetVersion='V16',
+                             xmlBytesBase64=base64.b64encode((fixtures / 'DemoTexts.xml').read_bytes()).decode())
+        assert validation['canPublish'], validation
+        lists = output / 'classic' / 'TextLists'
+        lists.mkdir(parents=True)
+        shutil.copyfile(fixtures / 'DemoTexts.xml', lists / 'DemoTexts.xml')
+        bundle = client.call('hmi_prepare_classic_export_bundle', sourceDirectory=str(lists.parent),
+                             categories=['TextLists'], folderNames=[], targetVersion='V16',
+                             selectedTextLists=['DemoTexts'])
+        assert bundle['validation']['canPublish'] and bundle['validation']['targetVersion']=='V16', bundle
+        assert (Path(bundle['artifactDirectory']) / 'export-index.json').is_file()
+        report['v16TextList'] = True
         for file in ['Logic_SCL.scl', 'SampleType.udt', 'SampleData.db', 'ReadSample.scl']:
             path = fixtures / file
             code = path.read_text('utf-8-sig')
