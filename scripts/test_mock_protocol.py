@@ -284,6 +284,9 @@ class MockProtocolTests(unittest.TestCase):
         self.assertEqual(["V16-MOCK"], versions["compatibleEngineeringVersions"])
         self.assertEqual("V16-MOCK", self.client.call("tia_select_version", version="V16-MOCK")["selectedEngineeringVersion"])
         advertised = {tool["name"] for tool in self.client.send("tools/list", {})["tools"]}
+        self.assertTrue({"tia_verify_coupled_scenarios", "hmi_read_interactions", "hmi_preview_interactions",
+                         "hmi_apply_interactions", "hmi_verify_scenarios", "tia_verify_scenarios",
+                         "tia_export_handover", "tia_verify_handover"} <= advertised)
         self.assertTrue({"tia_attach", "plc_preview_xml_import", "plc_preview_generate_source", "hmi_preview_import_bundle",
             "tia_preview_extension", "tia_save_project", "tia_reopen_project", "tia_detach"} <= advertised)
         modules = self.client.call("tia_list_extensions")["modules"]

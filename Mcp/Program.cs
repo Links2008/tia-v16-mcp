@@ -67,7 +67,12 @@ namespace SiemensMCPServer.Mcp
                 builder.Services.AddMcpServer(options => {
                     options.ServerInfo = new ModelContextProtocol.Protocol.Implementation { Name = sessionFactory == null ? "siemens-mcp-server" : "siemens-mcp-server-fixture", Version = AppRelease.Identity(typeof(Program).Assembly) };
                     options.ServerInstructions = "Use explicit TIA process, project path, and HMI IDs. Read a text list, preview edits, and inspect the diff before applying authorized changes. Apply never saves; compile and save are separate tools. Classic and capability-checked Unified operations; use tia_get_api_capabilities and the target family. Do not retry an uncertain write; inspect current state first.";
-                }).WithRequestFilters(filters => filters.AddListToolsFilter(next => async (request, token) => {
+                }).WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, token) => {
+                    bool previous = ProgressHeartbeat.Requested.Value;
+                    ProgressHeartbeat.Requested.Value = request.Params?.ProgressToken != null;
+                    try { return await next(request, token).ConfigureAwait(false); }
+                    finally { ProgressHeartbeat.Requested.Value = previous; }
+                }).AddListToolsFilter(next => async (request, token) => {
                     var result = await next(request, token).ConfigureAwait(false);
                     // These tool definitions are fixed for this owning server lifetime.
                     // Caller-private hints never cache engineering results or approvals.

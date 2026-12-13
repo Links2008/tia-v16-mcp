@@ -42,7 +42,12 @@ namespace SiemensMCPServer.Mcp
             if (node is IEngineeringComposition composition)
             {
                 if (composition.Count > 20000) throw new InvalidOperationException("Composition exceeds the 20000-object inspection limit.");
-                for (int i = 0; i < composition.Count; i++) result.Add(new KeyValuePair<string, object>(Key(composition[i], i), composition[i]));
+                int count = composition.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    var member = composition[i];
+                    result.Add(new KeyValuePair<string, object>(Key(member, i), member));
+                }
             }
             else if (node is IEngineeringObject engineering)
             {
@@ -94,13 +99,21 @@ namespace SiemensMCPServer.Mcp
             }
             return false;
         }
-        internal static EngineeringSnapshot Read(object node, string targetId, string path)
+        internal static EngineeringSnapshot Read(object node, string targetId, string path) =>
+            Read(node, targetId, path, null, out _);
+        internal static EngineeringSnapshot Read(object node, string targetId, string path, ExportPass? pass,
+            out List<KeyValuePair<string, object>> children)
         {
             var state = new EngineeringSnapshot { TargetId = targetId, Path = path, NativeType = node.GetType().FullName!,
                 CanDelete = path.Length != 0 && !path.Split('/').Last().StartsWith("p:", StringComparison.Ordinal) && !Protected(node) && node.GetType().GetMethod("Delete", Type.EmptyTypes) != null,
                 CanExport = TransferNative.ExportMethod(node) != null, CanImport = TransferNative.ImportMethod(node) != null };
             var errors = new List<string>();
-            try { state.Children = Children(node, "").Select(c => new EngineeringChild { Path = Join(path, c.Key), Label = c.Key, NativeType = c.Value.GetType().FullName! }).ToArray(); }
+            children = new List<KeyValuePair<string, object>>();
+            try
+            {
+                children = pass == null ? Children(node, "") : pass.Capture(() => Children(node, ""));
+                state.Children = children.Select(c => new EngineeringChild { Path = Join(path, c.Key), Label = c.Key, NativeType = c.Value.GetType().FullName! }).ToArray();
+            }
             catch (Exception ex) { errors.Add("children: " + ex.GetBaseException().Message); }
             var values = new Dictionary<string, EngineeringValue>(StringComparer.Ordinal);
             var unsupported = new List<string>();

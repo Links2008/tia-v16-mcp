@@ -45,18 +45,23 @@ namespace SiemensMCPServer.Mcp
                 string directory = Path.Combine(artifactRoot, "hmi-generated", Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(directory);
                 var exports = new Dictionary<object, string>();
+                var pass = new ExportPass();
                 long sourceBytes = 0;
                 string Export(object node)
                 {
                     if (exports.TryGetValue(node, out string xml)) return xml;
                     string resourceDirectory = Path.Combine(directory, "exports", exports.Count.ToString("D5", CultureInfo.InvariantCulture));
                     TransferNative.Export(node, resourceDirectory);
+                    pass.NativeExports++;
                     var files = new DirectoryInfo(resourceDirectory).GetFiles("*", SearchOption.AllDirectories);
                     if (files.Length != 1 || !string.Equals(files[0].Extension, ".xml", StringComparison.OrdinalIgnoreCase))
                         throw new NotSupportedException("生成模板和参与绑定检查的标签表需要单个原生 XML 文件。");
                     sourceBytes += files[0].Length;
                     if (sourceBytes > 16 * 1024 * 1024) throw new InvalidOperationException("目标画面及标签清单的原生导出超过 16 MiB。");
-                    xml = File.ReadAllText(files[0].FullName, Encoding.UTF8);
+                    var bytes = File.ReadAllBytes(files[0].FullName);
+                    pass.Remember(node, bytes);
+                    using (var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, true))
+                        xml = reader.ReadToEnd();
                     exports.Add(node, xml);
                     return xml;
                 }
@@ -119,8 +124,10 @@ namespace SiemensMCPServer.Mcp
                     drawings.Add(new { xmlPath = filePath, xmlSha256 = file.Sha256, svgPath, issueCounts = drawing.GetProperty("issueCounts") });
                 }
 
-                var preview = JsonSerializer.SerializeToElement(PreviewEngineering("bundle", hmiId, "", expectedContentVersion,
-                    null, "", null, packageDirectory, overwrite: false), JsonDefaults.Options);
+                CheckProject();
+                var preview = JsonSerializer.SerializeToElement(engineeringWorkflow!.Preview("bundle", hmiId, "", expectedContentVersion,
+                    sourceDirectory: packageDirectory, overwrite: false, exportBefore: (_, baseline) =>
+                        ExportEngineeringPass(hmiId, "", baseline, true, pass)), JsonDefaults.Options);
                 return new
                 {
                     planId = preview.GetProperty("planId"), candidateSha256 = preview.GetProperty("candidateSha256"),

@@ -25,6 +25,8 @@
     <Compile Include="../Mcp/NativeAssetArchive.cs" Link="NativeAssetArchive.cs" />
     <Compile Include="../Mcp/ExtensionWorkerPool.cs" Link="ExtensionWorkerPool.cs" />
     <Compile Include="../Mcp/RequestLane.cs" Link="RequestLane.cs" />
+    <Compile Include="../Mcp/ExportPass.cs" Link="ExportPass.cs" />
+    <Compile Include="../Mcp/SourceScope.cs" Link="SourceScope.cs" />
     <Compile Include="../Mcp/ResourceOwnership.cs" Link="ResourceOwnership.cs" />
     <Compile Include="../Mcp/NativeGuidance.cs" Link="NativeGuidance.cs" />
     <Compile Include="../Mcp/NativeInputStream.cs" Link="NativeInputStream.cs" />

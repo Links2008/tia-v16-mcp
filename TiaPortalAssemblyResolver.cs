@@ -157,6 +157,32 @@ namespace SiemensMCPServer
 
             string v16Directory = Environment.GetEnvironmentVariable("SIEMENS_MCP_V16_API_DIRECTORY");
             if (baseAssemblyName == LegacyBaseAssemblyName && referencedBase.Version.Major == 16 &&
+                !installations.ContainsKey("V16") && string.IsNullOrWhiteSpace(v16Directory))
+            {
+                // Some V16 installations register only Whitelist under Openness.
+                foreach (RegistryView view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+                {
+                    try
+                    {
+                        using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                        using (var global = machine.OpenSubKey(@"SOFTWARE\Siemens\Automation\_InstalledSW\TIAP16\Global"))
+                        {
+                            string root = global?.GetValue("Path") as string;
+                            if (string.IsNullOrWhiteSpace(root) || !Path.IsPathRooted(root)) continue;
+                            string directory = Path.Combine(root, "PublicAPI", "V16");
+                            string file = Path.Combine(directory, LegacyBaseAssemblyName + ".dll");
+                            if (!File.Exists(file)) continue;
+                            SiemensApiTypes.RequireIdentity(referencedBase, AssemblyName.GetAssemblyName(file));
+                            installations["V16"] = new CompatibleInstallation("16.0", "V16", directory);
+                            break;
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is BadImageFormatException ||
+                        ex is UnauthorizedAccessException || ex is System.Security.SecurityException || ex is ArgumentException)
+                    { /* Invalid or inaccessible registration. Try the other view. */ }
+                }
+            }
+            if (baseAssemblyName == LegacyBaseAssemblyName && referencedBase.Version.Major == 16 &&
                 !string.IsNullOrWhiteSpace(v16Directory))
             {
                 if (!Path.IsPathRooted(v16Directory)) throw new InvalidOperationException("The V16 Openness API directory must be absolute.");

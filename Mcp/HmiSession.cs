@@ -295,22 +295,22 @@ namespace SiemensMCPServer.Mcp
         private static object CompileSelected(string targetId, CompileSelection<ICompilable> selected, string? projectPath = null, int? processId = null)
         {
             CompilerResult result = selected.Service.Compile();
-            var messages = new List<object>();
-            int count = 0;
-            AddMessages(result.Messages, messages, ref count);
+            var rows = new CompileMessages();
+            AddMessages(result.Messages, rows);
+            var messages = rows.Ordered();
             return new { targetId, projectPath, processId, toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly), downloadPerformed = false, state = result.State.ToString(), errors = result.ErrorCount, warnings = result.WarningCount,
-                messages, messagesTruncated = count > messages.Count, totalMessages = count, projectSaved = false,
+                diagnostics = rows.Important(), messages, messagesTruncated = rows.Count > messages.Length, totalMessages = rows.Count, projectSaved = false,
                 compileScope = new { kind = selected.Scope.Kind, path = selected.Scope.Path, nativeType = selected.Scope.Target.GetType().FullName,
                     ownerFallback = selected.OwnerFallback, includesOwningScope = selected.OwnerFallback } };
         }
 
-        private static void AddMessages(IEnumerable<CompilerResultMessage> source, List<object> destination, ref int count)
+        private static void AddMessages(IEnumerable<CompilerResultMessage> source, CompileMessages destination)
         {
             foreach (var message in source)
             {
-                count++;
-                if (destination.Count < 5000) destination.Add(new { state = message.State.ToString(), message.Description, message.Path, message.ErrorCount, message.WarningCount });
-                AddMessages(message.Messages, destination, ref count);
+                var state = message.State.ToString();
+                destination.Add(state, new { state, message.Description, message.Path, message.ErrorCount, message.WarningCount });
+                AddMessages(message.Messages, destination);
             }
         }
 

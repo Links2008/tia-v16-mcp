@@ -7,6 +7,31 @@ using System.Text.Json;
 
 namespace SiemensMCPServer.Mcp
 {
+    internal sealed class ProgressHeartbeat : IDisposable
+    {
+        internal static readonly AsyncLocal<bool> Requested = new AsyncLocal<bool>();
+        private readonly Timer timer;
+        private readonly object gate = new object();
+        private bool stopped;
+        public ProgressHeartbeat(Action<string> publish, int milliseconds = 8000)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            timer = new Timer(_ => {
+                lock (gate)
+                {
+                    if (stopped) return;
+                    try { publish("Still waiting for completion (" + elapsed.ElapsedMilliseconds / 1000 + "s)."); }
+                    catch { /* Notifications must not affect the operation. */ }
+                }
+            }, null, milliseconds, milliseconds);
+        }
+        public void Dispose()
+        {
+            lock (gate) stopped = true;
+            timer.Dispose();
+        }
+    }
+
     // A lane owns its threads. Cancellation can remove a queued item, but never
     // aborts an operation that has crossed the dispatch boundary.
     internal sealed class RequestLane : IDisposable

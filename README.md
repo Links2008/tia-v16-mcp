@@ -1,7 +1,7 @@
 # TIA Portal V16 MCP · 博途工程助手
 
 [![Windows tests](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml)
-[![V16 adaptation](https://img.shields.io/badge/version-0.16.2--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.2-preview)
+[![V16 adaptation](https://img.shields.io/badge/version-0.16.3--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.3-preview)
 [![TIA Portal V16](https://img.shields.io/badge/TIA%20Portal-V16-008781)](docs/v16/使用说明.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](build/Test-V16Environment.ps1)
 [![MIT License](https://img.shields.io/badge/license-MIT-475569)](LICENSE)
@@ -12,15 +12,22 @@
 
 ## 下载与安装
 
-[v0.16.2-preview 发行说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.2-preview) · [SHA-256 校验文件](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/SHA256SUMS.txt)
+[v0.16.3-preview 发行说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.3-preview) · [SHA-256 校验文件](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.3-preview/SHA256SUMS.txt)
 
 | 下载 | 使用方法 |
 | --- | --- |
-| [原生运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-0.16.2-preview-win-x64.zip) | 已安装博途 V16、Openness 和 .NET Framework 4.8 时选用。解压到 `C:\TIA-MCP\native`，按[原生配置](#连接博途-v16)接入客户端。 |
-| [离线运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-Offline-0.15.0-win-x64.zip) | 无需安装博途或 .NET。解压到 `C:\TIA-MCP\offline`，直接使用下方 JSON 配置。离线模块沿用自己的版本号 0.15.0。 |
-| [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.2-preview/Siemens-V16-MCP-0.16.2-preview-projects.zip) | 解压 ZIP，在博途 V16 中选择“解档”，将任一 `.zap16` 还原到新目录。包含两款 PLC 和三款经典面板，各自独立。 |
+| [原生运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.3-preview/Siemens-V16-MCP-0.16.3-preview-win-x64.zip) | 已安装博途 V16、Openness 和 .NET Framework 4.8 时选用。解压到 `C:\TIA-MCP\native`，按[原生配置](#连接博途-v16)接入客户端。 |
+| [离线运行包 · Windows x64](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.3-preview/Siemens-V16-MCP-Offline-0.15.0-win-x64.zip) | 无需安装博途或 .NET。解压到 `C:\TIA-MCP\offline`，直接使用下方 JSON 配置。离线模块沿用自己的版本号 0.15.0。 |
+| [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.3-preview/Siemens-V16-MCP-0.16.3-preview-projects.zip) | 解压 ZIP，在博途 V16 中选择“解档”，将任一 `.zap16` 还原到新目录。包含两款 PLC 和三款经典面板，各自独立。 |
 
 运行包要保留完整目录。客户端通过标准输入输出启动服务，双击 EXE 不会打开编辑窗口。
+
+## 0.16.3-preview 更新
+
+- 对能完整识别的单个 SCL 函数，只备份目标和相关清单。覆盖前重新检查，写入后通过 V16 回读函数。多声明或依赖不明时保留完整校验。
+- HMI 预览在同一次独占访问内复用画面和标签表。应用时重新读取，保留画面编号和绑定检查。
+- 原生服务移除 8 个模拟专属入口。带进度令牌的请求每 8 秒发送心跳，编译错误和警告优先显示。
+- [实测数据、适用范围和复跑命令](docs/v16/0.16.3验证记录.md)
 
 ## 选哪种模式
 
@@ -70,7 +77,7 @@ $tia = 'C:\Program Files\Siemens\Automation\Portal V16'
 .\build\Build-V16.ps1 -Mode Native -InstallRoot $tia -Destination C:\TIA-MCP\native
 ```
 
-把客户端中的 `command` 改为 `C:/TIA-MCP/native/server/SiemensMCPServer.Mcp.exe`，将 `args` 改为 `["--tia-version=V16"]`。自定义安装路径可通过环境变量 `SIEMENS_MCP_V16_API_DIRECTORY` 指向安装目录下的 `PublicAPI\V16`。
+把客户端中的 `command` 改为 `C:/TIA-MCP/native/server/SiemensMCPServer.Mcp.exe`，将 `args` 改为 `["--tia-version=V16"]`。服务自动查询 Openness 和 V16 安装注册表。若未识别，可将 `SIEMENS_MCP_V16_API_DIRECTORY` 显式指向安装目录下的 `PublicAPI\V16`。
 
 1. 调用 `tia_list_versions` 和 `tia_list_processes`，按路径和进程号选择独立工程副本。
 2. 用 `tia_attach` 连接，再用 `tia_get_status`、`plc_list_targets` 和 `tia_read_device_hardware` 核对目标。
@@ -89,7 +96,7 @@ $tia = 'C:\Program Files\Siemens\Automation\Portal V16'
 
 两款 CPU 的首次整站编译均提示未配置保护级别，1511 还提示显示屏未设密码。面板样例使用内部变量，首次导入空工程后需在 WinCC 运行系统设置中将起始画面设为 `PanelTest`。
 
-**验证边界**　0.16.2-preview 的原生宿主通过 stdio 发现 69 项工具，验证了写入保护、源文件检查和三款面板预览。五份新工程由 PowerShell 直接调用本机 V16 Openness 验证。新版宿主经 stdio 写入工程、PLCSIM 和实体设备运行尚未完成验收。GitHub Actions 只运行共享及离线测试。
+**验证边界**　原生宿主经 stdio 验证 61 项工具发现、写入保护、环境发现及三屏预览。五份样例的工程写入由 Windows PowerShell 直接调用发布程序集中的会话方法和本机 V16 Openness。未通过新版 stdio 写入博途工程，未进行 PLCSIM 或实体设备验收。GitHub Actions 运行共享和离线测试。
 
 ## 示例和开发
 

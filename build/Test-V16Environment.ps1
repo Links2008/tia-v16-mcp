@@ -2,6 +2,44 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 # 只读取文件及当前令牌，不加载 Siemens 程序集、不启动软件、不修改权限。
+function Find-V16RegisteredRoot {
+    foreach ($kind in 'Openness','Installed') {
+        foreach ($view in 'Registry64','Registry32') {
+            $machine=$null
+            try {
+                $machine=[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine',$view)
+                $paths=if ($kind -eq 'Openness') {
+                    @('Openness\16.0\PublicAPI\16.0.0.0','Openness\16.0\PublicAPI\16.0.0.0\net48')
+                } else { @('_InstalledSW\TIAP16\Global') }
+                foreach ($path in $paths) {
+                    $key=$machine.OpenSubKey("SOFTWARE\Siemens\Automation\$path")
+                    if (!$key) { continue }
+                    try {
+                        if ($kind -eq 'Openness') {
+                            $dll=$key.GetValue('Siemens.Engineering')
+                            if (!$dll -or ![IO.Path]::IsPathRooted($dll)) { continue }
+                            $root=[IO.FileInfo]::new($dll).Directory.Parent.Parent.FullName
+                        } else { $root=$key.GetValue('Path') }
+                        if (!$root -or ![IO.Path]::IsPathRooted($root)) { continue }
+                        $file=Join-Path $root 'PublicAPI\V16\Siemens.Engineering.dll'
+                        if ($kind -eq 'Openness' -and $file -ne $dll) { continue }
+                        if (!(Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+                        $identity=[Reflection.AssemblyName]::GetAssemblyName($file)
+                        if ($identity.Name -ceq 'Siemens.Engineering' -and $identity.Version.Major -eq 16) { return $root }
+                    } finally { $key.Dispose() }
+                }
+            } catch { continue } finally { if ($machine) { $machine.Dispose() } }
+        }
+    }
+}
+if (!$InstallRoot -and $env:SIEMENS_MCP_V16_API_DIRECTORY) {
+    $api=[IO.DirectoryInfo]::new($env:SIEMENS_MCP_V16_API_DIRECTORY)
+    if (![IO.Path]::IsPathRooted($env:SIEMENS_MCP_V16_API_DIRECTORY) -or $api.Name -ne 'V16' -or $api.Parent.Name -ne 'PublicAPI') {
+        throw 'SIEMENS_MCP_V16_API_DIRECTORY must be an absolute PublicAPI\V16 directory.'
+    }
+    $InstallRoot=$api.Parent.Parent.FullName
+}
+if (!$InstallRoot) { $InstallRoot=Find-V16RegisteredRoot }
 if (-not $InstallRoot) {
     $programRoot = [Environment]::GetEnvironmentVariable('ProgramW6432')
     if (-not $programRoot) { $programRoot = [Environment]::GetFolderPath('ProgramFiles') }

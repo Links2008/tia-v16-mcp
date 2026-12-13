@@ -37,6 +37,9 @@ namespace SiemensMCPServer.Mcp
         public bool Overwrite { get; set; }
         public string Directory { get; set; } = "";
         public string BaselineHash { get; set; } = "";
+        public string? SourceBlock { get; set; }
+        public int? SourceBlockNumber { get; set; }
+        public string? SourceInventory { get; set; }
     }
     internal sealed class EngineeringWorkflow
     {
@@ -112,7 +115,8 @@ namespace SiemensMCPServer.Mcp
         }
         public EngineeringWorkflow(IEngineeringBackend backend, string root, Func<SafeguardSettings>? settings = null, Func<DateTime>? utcNow = null) { this.backend = backend; this.root = root; policy = new PreviewPolicy(settings, utcNow); }
         public object Preview(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits = null,
-            string nativeType = "", CreationArgument[]? arguments = null, string sourceDirectory = "", bool overwrite = false)
+            string nativeType = "", CreationArgument[]? arguments = null, string sourceDirectory = "", bool overwrite = false,
+            Action<EngineeringPlan, string>? exportBefore = null)
         {
             policy.RequireCapacity(pending, item => item.Created, item => item.Expires);
             var before = backend.ReadEngineering(targetId, path);
@@ -136,7 +140,9 @@ namespace SiemensMCPServer.Mcp
             {
                 TransferFiles.Copy(sourceDirectory, Path.Combine(plan.Directory, "candidate-files"));
                 importOperations = backend.ValidateImport(plan);
-                backend.ExportEngineering(targetId, path, Path.Combine(plan.Directory, "before-export"), requireComplete: true);
+                string baseline = Path.Combine(plan.Directory, "before-export");
+                if (exportBefore != null) exportBefore(plan, baseline);
+                else backend.ExportEngineering(targetId, path, baseline, requireComplete: true);
                 plan.BaselineHash = TransferFiles.SemanticHash(Path.Combine(plan.Directory, "before-export"));
             }
             if (action == "delete")
@@ -151,7 +157,7 @@ namespace SiemensMCPServer.Mcp
             string hash = TextListDocument.Hash(json + "\n" + TransferFiles.Hash(files));
             var item = new Pending { Plan = plan, Hash = hash, Created = policy.Now, Expires = policy.Expires };
             var report = new { planId = id, action, targetId, path, candidateSha256 = hash, beforeFingerprint = before.Fingerprint,
-                changes = edits, nativeType, arguments = plan.Arguments, overwrite, files, importOperations, artifactDirectory = plan.Directory,
+                changes = edits, nativeType, arguments = plan.Arguments, overwrite, files, importOperations, artifactDirectory = plan.Directory, sourceBlock = plan.SourceBlock,
                 nativeImportScope = action == "source" ? "Offline native source generation. May replace the blocks declared in the reviewed source; retains the external source in the project."
                     : HasFiles(action) ? "Native resource import. Unified directory imports can replace the entire exported composition. Review all candidate files and native scope." : null,
                 expiresUtc = item.Expires, projectSaved = false, nativeWriteAcceptance = "pending" };

@@ -22,6 +22,7 @@ namespace SiemensMCPServer.Mcp
         private readonly IMcpRuntime runtime;
         public McpTools(IMcpRuntime runtime) { this.runtime = runtime; }
 
+#if MOCK_BACKEND
         [McpServerTool(Name = "tia_verify_coupled_scenarios", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("联动当前模拟HMI事件与一个LAD块，验证完整工程expectedContentVersion。scenariosJson包含name/feedbackTags/scenarios/forbidPlc/forbidHmi；场景覆盖normal/abnormal/recovery，明确initialScreen/connectionAvailable/resetInstances=true/initialPlcState/initialHmiValues。步骤含name/advanceMs/scans/inputs、可选connectionAvailable/click{screenPath,button}、expectPlc/expectHmi/expectInstances/expectScreen/expectOutcome/expectQuality。先刷新HMI并处理click写入，再扫描LAD，最后反馈；无click结果no_event。断连PLC仍扫描，HMI缓存stale；重连先刷新再判断按钮。首批BOOL命令/反馈及现有六类时态模型，拒绝输入/输出混写和伪造反馈。记录绑定版本，不改工程/设备，非原生运行验收。")]
         public Task<CallToolResult> VerifyCoupledScenarios(string plcId,string hmiId,string path,string expectedContentVersion,string scenariosJson,IProgress<ProgressNotificationValue> progress,CancellationToken token)
@@ -47,11 +48,13 @@ namespace SiemensMCPServer.Mcp
         public Task<CallToolResult> VerifyHmiScenarios(string hmiId,string expectedContentVersion,string scenariosJson,IProgress<ProgressNotificationValue> progress,CancellationToken token)
             => Result(progress,()=>runtime.Invoke(s=>(s as IHmiInteractionSession??throw new NotSupportedException("当前后端不支持HMI交互模型。")).VerifyHmiScenarios(hmiId,expectedContentVersion,scenariosJson),token));
 
+#endif
         [McpServerTool(Name = "hmi_preview_generate_package", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("从当前 V16 经典 HMI 工程的画面/标签表模板生成候选。原生 expectedContentVersion 使用 hmi_read_object(hmiId,path='') 返回的 fingerprint，模拟端使用 tia_get_status 的内容版本。specificationJson 含 resources[{templatePath,name,keepTemplateMembers,members,edits,grids}]。原生外部 PLC 绑定可提供 plcSymbols 声明。画面 Number 必须唯一，预览返回 SVG 与只可使用一次的导入计划。核对后用 hmi_apply_object_plan，原生导入、编译和保存分别执行。")]
         public Task<CallToolResult> PreviewHmiGeneration(string hmiId,string expectedContentVersion,string specificationJson,IProgress<ProgressNotificationValue> progress,CancellationToken token)
             => Result(progress,()=>runtime.Invoke(s=>(s as IHmiGenerationSession??throw new NotSupportedException("当前后端未实现工程内HMI生成预览。")).PreviewHmiGeneration(hmiId,expectedContentVersion,specificationJson),token));
 
+#if MOCK_BACKEND
         [McpServerTool(Name = "tia_verify_scenarios", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("在模拟后端回放一个已存 LAD 块的正常/异常/恢复场景。expectedContentVersion 使用 tia_get_status.contentVersion；scenariosJson 提供初值、输入、scans、全部输出 expect 和 forbid。TON/TOF/TP(TIME)、CTU/CTD/CTUD(INT)须virtualTime=true、各场景resetInstances=true、各步骤advanceMs与expectInstances：定时器{instance,q,etMs}，CTU/CTD{instance,q,cv}，CTUD{instance,qu,qd,cv}。首扫前推进虚拟时间，同步内扫描不推进时间。仅固定正预设和明确模板，CTUD允许QU/QD双线圈，其他多写入/未知语义/SCL/动态预设拒绝。失败停止、记录绑定版本，不改工程或设备；不是实时PLC或设备验收。")]
         public Task<CallToolResult> VerifyScenarios(string plcId,string path,string expectedContentVersion,string scenariosJson,IProgress<ProgressNotificationValue> progress,CancellationToken token)
@@ -67,6 +70,7 @@ namespace SiemensMCPServer.Mcp
         public Task<CallToolResult> VerifyHandover(string archivePath, string expectedArchiveSha256, bool compareCurrentProject, IProgress<ProgressNotificationValue> progress, CancellationToken token)
             => Result(progress, () => runtime.Invoke(s => (s as IHandoverSession ?? throw new NotSupportedException("当前后端未实现此交接格式的核验。" )).VerifyHandover(archivePath, expectedArchiveSha256, compareCurrentProject), token));
 
+#endif
         [McpServerTool(Name = "tia_preview_batch", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("统一预览同一工程的 1..32 项 PLC/HMI edit/import/bundle 请求。每项 family=plc/hmi，使用实际 targetId/path/expectedFingerprint；edit 传 edits，导入传绝对 sourceDirectory 和显式 overwrite。拒绝重复/父子重叠目标。逐项复用原有校验，全部成功才返回计划；失败撤销本批计划但保留证据。不写工程、不编译或保存，不提供批量应用或跨资源绑定保证。应用仍需原有单项授权和新鲜度校验。")]
         public Task<CallToolResult> PreviewBatch(EngineeringBatchItem[] items, IProgress<ProgressNotificationValue> progress, CancellationToken token)
@@ -299,7 +303,7 @@ namespace SiemensMCPServer.Mcp
             => Result(progress, () => runtime.Invoke(s => s.PreviewPlc("bundle", plcId, path, expectedFingerprint, null, "", null, sourceDirectory, overwrite), token));
 
         [McpServerTool(Name = "plc_preview_generate_source", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
-        [Description("Preview native generation from exact SCL, STL, DB or UDT code. Requires PLC-root fingerprint, unique sourceName, sourceLanguage SCL/STL/DB/UDT, sourceCode and allowBlockReplacement=true to acknowledge native replacement of blocks or types declared in the source. Retains the new external source in default groups, binds a full supported PLC baseline and code files, and requires Offline state. Does not mutate TIA. Native compile/save remain separate.")]
+        [Description("Preview exact SCL/STL/DB/UDT source. Requires PLC-root fingerprint, unique sourceName, sourceLanguage, sourceCode and allowBlockReplacement=true. A non-null sourceBlock selects a single local SCL FC with a checked block inventory, otherwise a complete supported baseline is required. Retains the external source. Requires Offline state. Compile and save remain separate.")]
         public Task<CallToolResult> PreviewPlcSource(string plcId, string expectedFingerprint, string sourceName, string sourceLanguage, string sourceCode, bool allowBlockReplacement, IProgress<ProgressNotificationValue> progress, CancellationToken token)
             => Result(progress, () => runtime.Invoke(s => s.PreviewPlcSource(plcId, expectedFingerprint, sourceName, sourceLanguage, sourceCode, allowBlockReplacement), token));
 
@@ -334,6 +338,7 @@ namespace SiemensMCPServer.Mcp
                     });
                 };
                 using var observation = RequestLane.Observe(observe);
+                using var heartbeat = ProgressHeartbeat.Requested.Value ? new ProgressHeartbeat(observe) : null;
                 object value = await operation().ConfigureAwait(false);
                 var payload = JsonSerializer.SerializeToElement(new { result = value }, JsonDefaults.Options);
                 return new CallToolResult { StructuredContent = payload, Content = new[] { new TextContentBlock { Text = payload.GetRawText() } } };

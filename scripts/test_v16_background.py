@@ -82,6 +82,18 @@ class Client:
         assert 'tia_create_offline_project' in names, 'Native headless project tool missing'
         assert 'tia_find_module_types' in names
         assert 'tia_read_device_hardware' in names
+        unsupported = {'tia_verify_coupled_scenarios','hmi_read_interactions','hmi_preview_interactions',
+                       'hmi_apply_interactions','hmi_verify_scenarios','tia_verify_scenarios',
+                       'tia_export_handover','tia_verify_handover'}
+        assert not unsupported.intersection(names), unsupported.intersection(names)
+        assert 'hmi_preview_generate_package' in names
+        for hidden in sorted(unsupported):
+            try:
+                answer = self.request('tools/call', {'name':hidden,'arguments':{}})
+            except RuntimeError as exc:
+                assert 'not found' in str(exc).lower() or 'unknown tool' in str(exc).lower(), exc
+            else:
+                assert answer.get('isError') and ('not found' in str(answer).lower() or 'unknown tool' in str(answer).lower()), answer
         return names
 
     def call(self, tool, **params):
@@ -178,6 +190,8 @@ def preflight():
     client = Client(output / 'stdio')
     try:
         names = client.start()
+        versions = client.call('tia_list_versions')
+        assert 'V16' in versions['compatibleEngineeringVersions'], 'V16 not discovered'
         denied = client.request('tools/call', {'name': 'tia_create_offline_project',
                                 'arguments': {'projectName': '../invalid', 'typeIdentifier': ''}})
         assert denied.get('isError') and 'Writes are disabled' in str(denied), denied
@@ -185,6 +199,7 @@ def preflight():
                                  'arguments': {'deviceName': 'Test'}})
         assert detached.get('isError') and 'Attach to a project first' in str(detached), detached
         report = {'tools': sorted(names), 'writesDenied': True, 'projectImport': 'not-run',
+                  'discovered': versions['compatibleEngineeringVersions'], 'mockToolsRejected': True,
                   'sources': {}, 'panels': {}}
         def inspect(module, operation, **payload):
             return client.call('tia_read_extension', module=module, operation=operation,

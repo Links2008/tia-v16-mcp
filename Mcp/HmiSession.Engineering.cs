@@ -88,51 +88,67 @@ namespace SiemensMCPServer.Mcp
             }
         }
         public object ExportEngineering(string targetId, string path, string directory, bool requireComplete)
+            => ExportEngineeringPass(targetId, path, directory, requireComplete, new ExportPass());
+        private object ExportEngineeringPass(string targetId, string path, string directory, bool requireComplete, ExportPass pass)
         {
             RequireOfflineIfPlc(targetId);
             object node = ResolveEngineering(targetId, path);
             Directory.CreateDirectory(directory);
             var entries = new List<object>(); var failures = new List<object>(); int count = 0;
-            ExportNode(node, path, directory, entries, failures, ref count, 0);
+            ExportNode(node, path, directory, entries, failures, ref count, 0, pass);
             if (path == "" && FindEngineeringReference(targetId).Family != "plc")
             {
-                try { ExportNode(ResolveEngineering(targetId, "$projectGraphics"), "$projectGraphics", directory, entries, failures, ref count, 0); }
+                try { ExportNode(ResolveEngineering(targetId, "$projectGraphics"), "$projectGraphics", directory, entries, failures, ref count, 0, pass); }
                 catch (Exception ex) { failures.Add(new { path = "$projectGraphics", error = ex.GetBaseException().Message }); }
             }
             File.WriteAllText(Path.Combine(directory, "export-index.json"), JsonSerializer.Serialize(new { format = "tia-engineering-export-v1", family = FindEngineeringReference(targetId).Family, targetId, path, entries, failures }, JsonDefaults.Options), new UTF8Encoding(false));
             var files = TransferFiles.Inventory(directory);
+            if (requireComplete) WriteMetrics(directory, pass, files);
             if (requireComplete && failures.Count != 0) throw new InvalidOperationException("A complete baseline export is required for import. Inspect export-index.json for unsupported or failed objects.");
             return new { targetId, path, artifactDirectory = directory, files, sha256 = TransferFiles.Hash(files), exportedResources = entries.Count,
                 failures, complete = failures.Count == 0, scope = "All API-visible descendants with metadata snapshots; native XML/YAML/JS and sidecars where export exists. This is not a complete TIA project backup." };
         }
-        private static void ExportNode(object node, string path, string directory, List<object> entries, List<object> failures, ref int count, int depth)
+        private static void WriteMetrics(string directory, ExportPass pass, TransferFile[] files)
+        {
+            // Keep volatile timings outside the content-hashed baseline.
+            File.WriteAllText(directory + ".metrics.json", JsonSerializer.Serialize(new {
+                enumerations = pass.Enumerations, nativeExports = pass.NativeExports, reused = pass.Reused,
+                bytes = files.Sum(f => f.Bytes), elapsedMs = pass.Clock.ElapsedMilliseconds
+            }, JsonDefaults.Options), new UTF8Encoding(false));
+        }
+        private static void ExportNode(object node, string path, string directory, List<object> entries, List<object> failures, ref int count, int depth, ExportPass pass)
         {
             if (depth > 64 || count >= 20000) throw new InvalidOperationException("Export traversal limit reached.");
             string relative = "objects/" + (count++).ToString("D5", System.Globalization.CultureInfo.InvariantCulture);
             string target = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(target);
-            var state = EngineeringNative.Read(node, "", path);
+            var state = EngineeringNative.Read(node, "", path, pass, out var children);
             File.WriteAllText(Path.Combine(target, "object.json"), JsonSerializer.Serialize(state, JsonDefaults.Options), new UTF8Encoding(false));
             if (state.Errors.Length != 0) failures.Add(new { path, errors = state.Errors });
             if (state.CanExport)
             {
                 try
                 {
-                    TransferNative.Export(node, Path.Combine(target, "native"));
+                    string resource = Path.Combine(target, "native");
+                    if (pass.TryRead(node, out var xml))
+                    {
+                        Directory.CreateDirectory(resource);
+                        File.WriteAllBytes(Path.Combine(resource, "payload.xml"), xml);
+                    }
+                    else { pass.NativeExports++; TransferNative.Export(node, resource); }
                     if (Directory.GetFiles(Path.Combine(target, "native"), "*", SearchOption.AllDirectories).Length != 0)
                         entries.Add(new { path, nativeType = state.NativeType, sourceDirectory = relative + "/native", importPath = state.CanImport ? path : ParentPath(path) });
                 }
                 catch (Exception ex) { failures.Add(new { path, error = ex.GetBaseException().Message }); }
                 return;
             }
-            foreach (var child in state.Children)
+            foreach (var child in children)
             {
+                string childPath = EngineeringNative.Join(path, child.Key);
                 try
                 {
-                    string key = child.Path.Substring(path.Length == 0 ? 0 : path.Length + 1);
-                    object native = EngineeringNative.Children(node, "").Single(c => c.Key == key).Value;
-                    ExportNode(native, child.Path, directory, entries, failures, ref count, depth + 1);
+                    ExportNode(child.Value, childPath, directory, entries, failures, ref count, depth + 1, pass);
                 }
-                catch (Exception ex) { failures.Add(new { path = child.Path, error = ex.GetBaseException().Message }); }
+                catch (Exception ex) { failures.Add(new { path = childPath, error = ex.GetBaseException().Message }); }
             }
         }
         private static string ParentPath(string path) { int i = path.LastIndexOf('/'); return i < 0 ? "" : path.Substring(0, i); }
@@ -146,7 +162,8 @@ namespace SiemensMCPServer.Mcp
                 if (plan.Action == "import" || plan.Action == "bundle" || plan.Action == "delete" || plan.Action == "source")
                 {
                     string baseline = Path.Combine(plan.Directory, "apply-baseline");
-                    ExportEngineering(plan.Before.TargetId, plan.Before.Path, baseline, true);
+                    if (plan.SourceBlock != null) ExportSourceBaseline(plan, baseline, false);
+                    else ExportEngineering(plan.Before.TargetId, plan.Before.Path, baseline, true);
                     if (TransferFiles.SemanticHash(baseline) != plan.BaselineHash) throw new InvalidOperationException("Native resource content changed since preview.");
                 }
                 object result;
@@ -197,7 +214,8 @@ namespace SiemensMCPServer.Mcp
                             break;
                         case "source":
                             result = GeneratePlcSource(plan);
-                            ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
+                            if (plan.SourceBlock != null) ExportSourceBaseline(plan, Path.Combine(plan.Directory, "after-export"), true);
+                            else ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
                             break;
                         default: throw new ArgumentException("Unknown engineering operation.");
                     }

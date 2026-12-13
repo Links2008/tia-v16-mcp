@@ -5,6 +5,7 @@ using System.Text;
 using Siemens.Engineering;
 using Siemens.Engineering.Online;
 using Siemens.Engineering.SW;
+using Siemens.Engineering.SW.Blocks;
 using Siemens.Engineering.SW.ExternalSources;
 
 namespace SiemensMCPServer.Mcp
@@ -81,7 +82,10 @@ namespace SiemensMCPServer.Mcp
             requested.RequireExactCandidate(source);
             string directory = Path.Combine(artifactRoot, "plc-source-candidates", Guid.NewGuid().ToString("N"));
             PlcSourceFiles.Write(directory, source);
-            return PreviewPlc("source", plcId, "", fingerprint, null, "", null, directory, true);
+            CheckProject();
+            using (portal!.ExclusiveAccess("Preview offline PLC source"))
+                return engineeringWorkflow!.Preview("source", plcId, "", fingerprint, sourceDirectory: directory,
+                    overwrite: true, exportBefore: (plan, path) => ExportSourceBaseline(plan, path, false));
         }
         private object ValidatePlcSource(EngineeringPlan plan, string directory)
         {
@@ -101,6 +105,8 @@ namespace SiemensMCPServer.Mcp
             var native = software.ExternalSourceGroup.ExternalSources.CreateFromFile(source.Name, Path.Combine(directory, source.FileName));
             var generated = native.GenerateBlocksFromSource(GenerateBlockOption.None);
             if (generated == null || generated.Count == 0) throw new InvalidOperationException("Source generation produced no objects; transaction not committed.");
+            if (plan.SourceBlock != null && (generated.Count != 1 || !(generated.First() is FC fc) || fc.Name != plan.SourceBlock))
+                throw new InvalidOperationException("Unexpected generated objects. Transaction not committed.");
             return new { sourceName = native.Name, generated = generated.Select(g => new { nativeType = g.GetType().FullName,
                 name = Convert.ToString(g.GetType().GetProperty("Name")?.GetValue(g, null)) }).ToArray(), projectSaved = false, compileRequired = true };
         }
