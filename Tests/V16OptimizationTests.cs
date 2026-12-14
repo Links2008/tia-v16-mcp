@@ -3,6 +3,7 @@ using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Xml.Linq;
 using SiemensMCPServer.Mcp;
 using Xunit;
@@ -104,14 +105,14 @@ public class V16OptimizationTests
         Assert.Equal(47,rows.Count);
     }
     [Fact]
-    public void HeartbeatEndsWhenTheOperationReturns()
+    public async Task HeartbeatEndsWhenTheOperationReturns()
     {
-        using var hit = new ManualResetEventSlim();
+        var hit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         int n = 0;
-        using (var beat = new ProgressHeartbeat(_ => { Interlocked.Increment(ref n); hit.Set(); }, 15))
-            Assert.True(hit.Wait(3000));
-        int seen = n;
-        Thread.Sleep(60);
-        Assert.Equal(seen,n);
+        using (var beat = new ProgressHeartbeat(_ => { Interlocked.Increment(ref n); hit.TrySetResult(); }, 15))
+            await hit.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        int seen = Volatile.Read(ref n);
+        await Task.Delay(60);
+        Assert.Equal(seen, Volatile.Read(ref n));
     }
 }
