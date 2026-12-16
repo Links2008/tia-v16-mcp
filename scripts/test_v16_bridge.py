@@ -124,6 +124,46 @@ class BridgeChecks(unittest.TestCase):
                     server.wait(timeout=10)
                 server.stderr.close()
 
+    def test_once_server_exits_cleanly_after_authenticated_client_rst(self):
+        import struct
+        with tempfile.TemporaryDirectory(prefix="tia-bridge-rst-") as tmp:
+            folder = Path(tmp)/"server"
+            bridge.init(folder,OPTIONS.openssl)
+            with socket.socket() as tmp_sock:
+                tmp_sock.bind(("127.0.0.1",0))
+                port=tmp_sock.getsockname()[1]
+            shared=[sys.executable,"-X","utf8",str(HERE/"v16_bridge.py")]
+            auth=["--cert",str(folder/"server.crt"),"--token",str(folder/"token"),"--port",str(port)]
+            cmd=shared+["serve","--bind","127.0.0.1","--peer","127.0.0.1","--key",str(folder/"server.key"),
+                        "--package",str(OPTIONS.package.resolve()),"--mode",OPTIONS.mode,"--once"]+auth
+            server=subprocess.Popen(cmd,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            try:
+                ready=queue.Queue()
+                threading.Thread(target=lambda:ready.put(server.stderr.readline()),daemon=True).start()
+                self.assertIn(b"ready",ready.get(timeout=10))
+                trusted=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                trusted.load_verify_locations(cafile=str(folder/"server.crt"))
+                raw = socket.create_connection(("127.0.0.1",port),timeout=8)
+                secure = None
+                try:
+                    secure = trusted.wrap_socket(raw,server_hostname=bridge.NAME)
+                    bridge.authenticate(secure,bridge.token(folder/"token"))
+                    # 使用 SO_LINGER(1, 0) 强制触发 TCP RST，模拟 QEMU guestfwd 关机重置连接。
+                    secure.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh", 1, 0))
+                    secure.close()
+                    raw.close()
+                except OSError:
+                    if secure is not None:
+                        secure.close()
+                    raw.close()
+                self.assertEqual(server.wait(timeout=35), 0)
+            finally:
+                if server.poll() is None:
+                    server.terminate()
+                    server.wait(timeout=10)
+                server.stderr.close()
+
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser()

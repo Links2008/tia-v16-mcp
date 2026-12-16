@@ -24,19 +24,113 @@ namespace SiemensMCPServer.Mcp
         private static readonly Regex Lex = new Regex(
             @"//[^\r\n]*|""[^""\r\n]*""|'(?:\$'|[^'\r\n])*'|[\p{L}\p{Nd}_]+|:=|<>|>=|<=|\S",
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        /// <summary>
+        /// 在保留引号字面量与行注释的前提下安全剥离配对的 (* ... *) 块注释；未闭合或孤立闭合符直接拒绝。
+        /// </summary>
+        private static string StripBlockComments(string code)
+        {
+            if (code.IndexOf("(*", StringComparison.Ordinal) < 0 && code.IndexOf("*)", StringComparison.Ordinal) < 0)
+                return code;
+            var sb = new StringBuilder(code.Length);
+            bool inLine = false, inBlock = false, inDouble = false, inSingle = false;
+            for (int i = 0; i < code.Length; i++)
+            {
+                char c = code[i];
+                char next = i + 1 < code.Length ? code[i + 1] : '\0';
+                if (inLine)
+                {
+                    sb.Append(c);
+                    if (c == '\r' || c == '\n') inLine = false;
+                    continue;
+                }
+                if (inBlock)
+                {
+                    if (c == '*' && next == ')') { inBlock = false; sb.Append(' '); i++; }
+                    else if (c == '\r' || c == '\n') sb.Append(c);
+                    continue;
+                }
+                if (inDouble)
+                {
+                    sb.Append(c);
+                    if (c == '"' || c == '\r' || c == '\n') inDouble = false;
+                    continue;
+                }
+                if (inSingle)
+                {
+                    sb.Append(c);
+                    if (c == '$' && next == '\'') { sb.Append(next); i++; }
+                    else if (c == '\'' || c == '\r' || c == '\n') inSingle = false;
+                    continue;
+                }
+                if (c == '/' && next == '/') { inLine = true; sb.Append(c); continue; }
+                if (c == '(' && next == '*') { inBlock = true; sb.Append(' '); i++; continue; }
+                if (c == '*' && next == ')') throw new ArgumentException("Unmatched SCL block comment terminator '*)' .");
+                if (c == '"') inDouble = true;
+                else if (c == '\'') inSingle = true;
+                sb.Append(c);
+            }
+            if (inBlock) throw new ArgumentException("Unterminated SCL block comment '(* ... *)'.");
+            return sb.ToString();
+        }
+        private static bool IsValidQuotedName(string token)
+        {
+            if (token == null || token.Length < 3 || token[0] != '"' || token[token.Length - 1] != '"') return false;
+            string inner = token.Substring(1, token.Length - 2);
+            if (inner.Length == 0 || inner.Length > 128 || string.IsNullOrWhiteSpace(inner) || inner == "." || inner == "..") return false;
+            return !inner.Any(c => char.IsControl(c) || "\\/:*?\"<>|".IndexOf(c) >= 0);
+        }
+        /// <summary>
+        /// 仅在声明头部（首个 VAR*/STRUCT/BEGIN 之前）忽略博途回读时自动补写的等价头属性
+        /// （{ S7_Optimized_Access := 'TRUE' } 与 VERSION : 0.1），其余位置严格逐词元比对。
+        /// </summary>
+        private static string[] NormalizeHeader(string[] raw)
+        {
+            var result = new System.Collections.Generic.List<string>(raw.Length);
+            bool inHeader = true;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                string t = raw[i];
+                if (inHeader && (t == "BEGIN" || t == "STRUCT" || t == "VAR" || t.StartsWith("VAR_", StringComparison.Ordinal)))
+                    inHeader = false;
+                if (inHeader)
+                {
+                    // 跳过 { S7_Optimized_Access := 'TRUE' }
+                    if (t == "{" && i + 4 < raw.Length &&
+                        raw[i + 1] == "S7_OPTIMIZED_ACCESS" && raw[i + 2] == ":=" &&
+                        string.Equals(raw[i + 3], "'TRUE'", StringComparison.OrdinalIgnoreCase) &&
+                        raw[i + 4] == "}")
+                    {
+                        i += 4;
+                        continue;
+                    }
+                    // 跳过 VERSION : 0.1（词法器将 0.1 分为 0、.、1 三个 token）
+                    if (t == "VERSION" && i + 4 < raw.Length &&
+                        raw[i + 1] == ":" && raw[i + 2] == "0" && raw[i + 3] == "." && raw[i + 4] == "1")
+                    {
+                        i += 4;
+                        continue;
+                    }
+                }
+                result.Add(t);
+            }
+            return result.ToArray();
+        }
         private static string[] Tokens(string code)
         {
-            if (string.IsNullOrWhiteSpace(code) || code.Length > 262144 || code.Contains("(*") || code.Contains("*)"))
-                throw new ArgumentException("Managed generation needs a single source up to 256 KiB without block comments.");
-            return Lex.Matches(code).Cast<Match>().Select(m=>m.Value).Where(t=>!t.StartsWith("//",StringComparison.Ordinal))
-                .Select(t=> t[0]=='"' || t[0]=='\'' ? t : t.ToUpperInvariant()).ToArray();
+            if (string.IsNullOrWhiteSpace(code) || code.Length > 262144)
+                throw new ArgumentException("Managed generation needs a single source up to 256 KiB.");
+            string stripped = StripBlockComments(code);
+            var raw = Lex.Matches(stripped).Cast<Match>().Select(m => m.Value).Where(t => !t.StartsWith("//", StringComparison.Ordinal))
+                .Select(t => t[0] == '"' || t[0] == '\'' ? t : t.ToUpperInvariant()).ToArray();
+            return NormalizeHeader(raw);
         }
         public static SourcePlacement Create(string language,string code,bool replace,bool cleanup,string group)
         {
             if (replace && cleanup) throw new ArgumentException("Cleanup is only allowed for a newly created external source.");
+            SafetyGuard.RequireNotSafetySource(code, "plc_preview_generate_source");
             if (group == null || group.Length > 512 || group.Split('/').Length > 16 ||
                 group.Length > 0 && group.Split('/').Any(p=>p.Length==0 || p.Length>128 || p.Trim()!=p || p=="." || p==".." ||
-                    p.Any(c=>char.IsControl(c) || "\\:*?\"<>|".Contains(c))))
+                    p.Any(c=>char.IsControl(c) || "\\:*?\"<>|".IndexOf(c) >= 0)))
                 throw new ArgumentException("Use slash-separated TIA user group names.");
             var parts = Tokens(code);
             string kind = (language,parts.FirstOrDefault()) switch {
@@ -47,7 +141,7 @@ namespace SiemensMCPServer.Mcp
             string[] markers = { "FUNCTION","FUNCTION_BLOCK","TYPE","DATA_BLOCK","ORGANIZATION_BLOCK",
                 "END_FUNCTION","END_FUNCTION_BLOCK","END_TYPE","END_DATA_BLOCK","END_ORGANIZATION_BLOCK" };
             if (parts.Length<4 || parts.Last()!="END_"+parts[0] || parts.Count(p=>markers.Contains(p))!=2 ||
-                !Regex.IsMatch(parts[1],@"\A""[\p{L}_][\p{L}\p{Nd}_]{0,63}""\z") ||
+                !IsValidQuotedName(parts[1]) ||
                 parts.Any(p=>p=="\"" || p=="'") || (kind=="GlobalDB" && !parts.Contains("VAR")))
                 throw new ArgumentException("Select one quoted, named declaration. No multi-object or instance DB placement.");
             return new SourcePlacement { Name=parts[1].Trim('"'), Kind=kind, TargetGroup=group,

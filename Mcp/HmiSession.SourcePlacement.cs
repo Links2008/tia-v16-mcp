@@ -40,6 +40,7 @@ namespace SiemensMCPServer.Mcp
             {
                 if (++count > 20000) throw new InvalidOperationException("Too many PLC objects.");
                 if (!string.Equals(name, options.Name, StringComparison.OrdinalIgnoreCase)) return;
+                SafetyGuard.RequireNotSafety(item, "plc_source_placement");
                 if (exists || name != options.Name || group != options.TargetGroup || item.GetType().Name != options.Kind ||
                     locked || !consistent || item is PlcBlock block && options.Kind != "GlobalDB" && block.ProgrammingLanguage.ToString() != "SCL")
                     throw new InvalidOperationException("Target is protected, inconsistent, ambiguous, in another group or a different type.");
@@ -118,7 +119,9 @@ namespace SiemensMCPServer.Mcp
             var native=sources.CreateFromFile(input.Name,Path.Combine(directory,input.FileName));
             if (native.Name!=input.Name) throw new InvalidOperationException("Source name changed.");
             var generated=native.GenerateBlocksFromSource(GenerateBlockOption.None);
+            foreach (var g in generated) SafetyGuard.RequireNotSafety(g, "plc_source_placement");
             object target=udt ? (object)types.Types.Find(o.Name) : blocks.Blocks.Find(o.Name);
+            SafetyGuard.RequireNotSafety(target, "plc_source_placement");
             if (generated.Count!=1 || !(target is IGenerateSource readable) || target.GetType().Name!=o.Kind ||
                 !generated.First().Equals(target)) throw new InvalidOperationException("Unexpected generated object or destination.");
             var after=Directory.CreateDirectory(Path.Combine(plan.Directory,"after-export"));

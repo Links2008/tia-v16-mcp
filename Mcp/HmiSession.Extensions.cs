@@ -12,7 +12,7 @@ namespace SiemensMCPServer.Mcp
         private readonly ExtensionPlanStore extensionPlans = new ExtensionPlanStore();
         public object PreviewExtension(string module, string operation, string targetId, string path, string fingerprint, JsonElement arguments)
         {
-            CheckProject();
+            RequireProjectWrite();
             var manager = features as ExtensionManager ?? throw new InvalidOperationException("Extension manager is unavailable.");
             var descriptor = manager.Operation(module, operation);
             if (!descriptor.Preview || descriptor.Route == "local" || descriptor.Route == "internal") throw new ArgumentException("This operation has no host preview route.");
@@ -59,7 +59,7 @@ namespace SiemensMCPServer.Mcp
         }
         public object ApplyExtension(string id, string hash)
         {
-            CheckProject();
+            RequireProjectWrite();
             var manager = features as ExtensionManager ?? throw new InvalidOperationException("Extension manager is unavailable.");
             var plan = extensionPlans.Take(id, hash, manager.Generation);
             switch (plan.Route)

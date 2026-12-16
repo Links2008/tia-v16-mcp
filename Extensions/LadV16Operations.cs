@@ -9,7 +9,7 @@ namespace SiemensMCPServer.Extensions
         internal static object Schema(string operation)
         {
             var properties = new Dictionary<string, object> {
-                ["xml"] = new { type = "string", minLength = 1, maxLength = 4 * 1024 * 1024, description = "完整 V16 原生导出的 LAD OB/FB/FC；本版支持已核对的 FlgNet/v4 模板，不更改命名空间。" }
+                ["xml"] = new { type = "string", minLength = 1, maxLength = 4 * 1024 * 1024, description = "完整 V16 原生导出的 LAD 或 FBD OB/FB/FC；本版支持已核对的 FlgNet/v4 模板，不更改命名空间，拒绝安全块。" }
             };
             if (operation == "inspect_lad_v16") return new { type = "object", additionalProperties = false, required = new[] { "xml" }, properties };
             if (operation != "build_lad_v16" && operation != "edit_lad_v16") throw new ArgumentException("未知 LAD V16 操作。");
@@ -41,6 +41,7 @@ namespace SiemensMCPServer.Extensions
                 required = new[] { "networkId" }, properties = new {
                     networkId = new { type = "string", minLength = 1, maxLength = 8, description = "原生网络 ID。build 可重复选择同一模板；edit 不可重复。" }, symbols, constants, instances, indices, texts
                 } } };
+            properties["includeInspection"] = new { type = "boolean", description = "默认为 true 返回完整结构检查；大型块可传 false 省略 inspection 以避免超出离线 1 MiB 输出限制。" };
             if (operation == "edit_lad_v16") return new { type = "object", additionalProperties = false, required = new[] { "xml", "expectedSha256", "networks" }, properties };
             properties["name"] = new { type = "string", minLength = 1, maxLength = 128, description = "生成块的名称，接口变更必须显式声明。" };
             properties["number"] = new { type = "integer", minimum = 1, maximum = 65535, description = "生成块的块号，仍须检查工程内冲突与 CPU 限制。" };
@@ -55,11 +56,11 @@ namespace SiemensMCPServer.Extensions
                 case "build_lad_v16":
                     var build = ExtensionWire.Parse<LadV16BuildInput>(input);
                     var template = new LadV16Document(build.Xml); template.RequireHash(build.ExpectedSha256);
-                    return ExtensionWire.Json(template.Build(build.Name, build.Number, build.Networks, build.Declarations));
+                    return ExtensionWire.Json(template.Build(build.Name, build.Number, build.Networks, build.Declarations, build.IncludeInspection));
                 case "edit_lad_v16":
                     var edit = ExtensionWire.Parse<LadV16EditInput>(input);
                     var document = new LadV16Document(edit.Xml); document.RequireHash(edit.ExpectedSha256);
-                    return ExtensionWire.Json(document.Edit(edit.Networks, edit.Declarations));
+                    return ExtensionWire.Json(document.Edit(edit.Networks, edit.Declarations, edit.IncludeInspection));
                 default: throw new ArgumentException("未知 LAD V16 操作。");
             }
         }

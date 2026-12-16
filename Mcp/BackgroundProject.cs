@@ -118,11 +118,12 @@ namespace SiemensMCPServer.Mcp
             var guard = safeguards();
             if (!guard.AllowReopen || guard.RequiredProjectPath.Length != 0)
                 throw new InvalidOperationException("A new isolated project is outside the allowed project scope.");
+            long maxArchiveBytes = (long)guard.MaxTiaArchiveMiB * 1024L * 1024L;
             if (archivePath == null || !Regex.IsMatch(archivePath,@"\A[A-Za-z]:[\\/]") || archivePath.Substring(2).Contains(':') ||
                 !string.Equals(Path.GetExtension(archivePath),".zap16",StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Supply a local absolute .zap16 archive path.");
             var input = new FileInfo(archivePath);
-            if (input.Length > 600L*1024*1024 || (input.Attributes & FileAttributes.ReparsePoint) != 0)
+            if (input.Length > maxArchiveBytes || (input.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Unsupported archive size or link.");
             var root = new DirectoryInfo(Path.Combine(artifactRoot,"projects",Guid.NewGuid().ToString("N").Substring(0,16)));
             if (root.Exists) throw new IOException("Archive staging directory exists.");
@@ -136,12 +137,12 @@ namespace SiemensMCPServer.Mcp
                 using (var to = new FileStream(snapshot,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                 {
                     staged = true;
-                    if (from.Length > 600L*1024*1024) throw new InvalidDataException("Archive too large.");
+                    if (from.Length > maxArchiveBytes) throw new InvalidDataException("Archive too large.");
                     from.CopyTo(to);
                 }
                 using (File.Open(snapshot,FileMode.Open,FileAccess.Read,FileShare.Read))
                 {
-                    V16Archive.Verify(snapshot,expectedSha256);
+                    V16Archive.Verify(snapshot, expectedSha256, maxArchiveBytes);
                     if (destination.Exists) throw new IOException("Restore destination already exists.");
                     destination.Create();
                     portal = new TiaPortal(TiaPortalMode.WithoutUserInterface);
@@ -159,7 +160,7 @@ namespace SiemensMCPServer.Mcp
                 return Status();
             }
             catch { Dispose(); throw; }
-            finally { if (staged) File.Delete(snapshot); }
+            finally { if (staged) { try { File.Delete(snapshot); } catch { /* 保留原始异常，避免临时文件清理覆盖主错误 */ } } }
         }
 
         public object CreateOfflineProject(string projectName, string typeIdentifier)
@@ -174,15 +175,18 @@ namespace SiemensMCPServer.Mcp
                 (typeIdentifier.Length != 0 && !typeIdentifier.StartsWith("OrderNumber:", StringComparison.Ordinal)))
                 throw new ArgumentException("Supply a full OrderNumber: identifier or an empty string.");
 
-            var root = Path.Combine(artifactRoot, "projects", Guid.NewGuid().ToString("N"));
+            var root = Path.Combine(artifactRoot, "projects", Guid.NewGuid().ToString("N").Substring(0, 16));
             var expected = Path.Combine(root, projectName, projectName + ".ap16");
             safeguards().RequireProject(expected);
+            bool createdRoot = false;
             try
             {
                 portal = new TiaPortal(TiaPortalMode.WithoutUserInterface);
                 ownsPortal = true;
                 processId = portal.GetCurrentProcess().Id;
-                project = portal.Projects.Create(Directory.CreateDirectory(root), projectName);
+                var rootDir = Directory.CreateDirectory(root);
+                createdRoot = true;
+                project = portal.Projects.Create(rootDir, projectName);
                 projectPath = project.Path.FullName;
                 if (!SamePath(expected, projectPath)) throw new InvalidOperationException("Unexpected project path after creation.");
                 if (typeIdentifier.Length != 0)
@@ -194,6 +198,14 @@ namespace SiemensMCPServer.Mcp
             catch
             {
                 Dispose();
+                if (createdRoot && Directory.Exists(root))
+                {
+                    try
+                    {
+                        if (!Directory.EnumerateFileSystemEntries(root).Any()) Directory.Delete(root);
+                    }
+                    catch { /* 保留主异常，忽略空目录清理失败 */ }
+                }
                 throw;
             }
         }

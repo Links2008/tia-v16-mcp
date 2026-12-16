@@ -64,9 +64,9 @@ namespace SiemensMCPServer.Mcp
         public object ImportProjectTranslations(string expectedProjectPath, ProjectTextCapture capture, byte[] candidate,
             string beforeFingerprint, string afterFingerprint, bool updateSourceLanguage)
         {
-            CheckProject(); RequireExpectedPath(expectedProjectPath);
+            RequireProjectWrite(); RequireExpectedPath(expectedProjectPath);
             using (var exclusive = portal!.ExclusiveAccess("Codex reviewed project translations")) {
-                CheckProject(); RequireExpectedPath(expectedProjectPath); RequireProjectTextLanguages(capture);
+                RequireProjectWrite(); RequireExpectedPath(expectedProjectPath); RequireProjectTextLanguages(capture);
                 foreach (var plc in SoftwareCatalog.Discover(project!).Where(s => s.Family == "plc")) RequireOfflineIfPlc(plc.Id);
                 var before = ExportProjectTextSnapshot(capture);
                 if (new ProjectTextWorkbook(ProjectTextFiles.Decode(before)).Fingerprint != beforeFingerprint) throw new InvalidOperationException("Project texts changed since preview; read and preview again.");

@@ -16,9 +16,10 @@ namespace SiemensMCPServer.Extensions
             // WinExe workers have inherited pipes, not a console. Encoding setters
             // call console APIs and can fail with ERROR_INVALID_HANDLE. Bind the
             // actual standard streams directly and keep each JSON frame UTF-8.
-            Console.SetIn(new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false, true), false));
-            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false, true)) { AutoFlush = true });
-            Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false, true)) { AutoFlush = true });
+            // 显式指定 64 KiB 管道缓冲区，避免 .NET Framework 默认 256 字节缓冲导致大载荷 I/O 退化。
+            Console.SetIn(new StreamReader(Console.OpenStandardInput(65536), new UTF8Encoding(false, true), false, 65536));
+            Console.SetOut(new StreamWriter(Console.OpenStandardOutput(65536), new UTF8Encoding(false, true), 65536) { AutoFlush = true });
+            Console.SetError(new StreamWriter(Console.OpenStandardError(4096), new UTF8Encoding(false, true), 4096) { AutoFlush = true });
             if (args.Length == 2 && args[0].StartsWith("--project-texts=", StringComparison.Ordinal) && args[1].StartsWith("--output=", StringComparison.Ordinal))
             {
                 try { Console.WriteLine(JsonSerializer.Serialize(ProjectTranslationFiles.Run(args[0].Substring(16), args[1].Substring(9)), ExtensionWire.Options)); return 0; }

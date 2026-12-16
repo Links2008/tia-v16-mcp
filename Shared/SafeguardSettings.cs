@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace SiemensMCPServer
@@ -49,6 +50,8 @@ namespace SiemensMCPServer
         public int PreviewLifetimeMinutes { get; set; } = 30;
         [Category("4. Preview limits"), DisplayName("Pending previews per workflow"), Description("1..1000. Existing previews are retained when this is lowered; new previews are blocked until below the limit.")]
         public int MaxPendingPreviews { get; set; } = 100;
+        [Category("4. Preview limits"), DisplayName("Maximum TIA archive size (MiB)"), Description("64..4096, default 2048. Upper bound for verifying and staging V16 .zap16 project archives (both compressed file and total uncompressed size).")]
+        public int MaxTiaArchiveMiB { get; set; } = 2048;
         [Category("5. Request limits (host restart)"), DisplayName("Parallel local analysis jobs"), Description("1..8. Native operations always use a single STA lane. Restart applies changes; an explicit --analysis-parallelism launch argument overrides this value.")]
         public int AnalysisParallelism { get; set; } = 2;
         [Category("5. Request limits (host restart)"), DisplayName("Maximum active MCP workspaces"), Description("1..16. Bounds roots using native APIs or feature workers. Discovery has a separate limit. Existing older roots retain their work slots until they exit. Explicit detach releases a new root's work slot after its workers drain; lowering a limit never terminates peers.")]
@@ -75,6 +78,12 @@ namespace SiemensMCPServer
         public int WorkerTimeoutSeconds { get; set; } = 30;
         [Category("6. Project scope"), DisplayName("Required project path"), Description("Optional exact absolute project path. Empty permits any explicitly selected project. Applies to both the desktop and MCP, including already attached sessions.")]
         public string RequiredProjectPath { get; set; } = "";
+        [Category("6. Project scope"), DisplayName("Read-only project paths"), Description("Normalized absolute project file or directory paths that are permanently write-protected even when launched with --allow-writes. Read, inspect, export and archive backup remain allowed.")]
+        public string[] ReadOnlyProjectPaths { get; set; } = Array.Empty<string>();
+        [Category("6. Project scope"), DisplayName("Allowed write groups"), Description("Optional slash-separated PLC/HMI user group prefixes permitted for writes (e.g. 'Sandbox' or 'Area1/Draft'). Empty permits any non-protected group.")]
+        public string[] AllowedWriteGroups { get; set; } = Array.Empty<string>();
+        [Category("6. Project scope"), DisplayName("Protected object patterns"), Description("Optional case-insensitive regular expressions matching object paths or names that cannot be modified, overwritten or deleted (e.g. '^Interlock_' or 'EmergencyStop').")]
+        public string[] ProtectedObjectPatterns { get; set; } = Array.Empty<string>();
         [Category("7. Evidence locations"), DisplayName("Desktop import evidence folder"), Description("Empty uses the per-user DesktopTransfers folder. Never changes the original source files.")]
         public string DesktopEvidenceRoot { get; set; } = "";
         [Category("7. Evidence locations"), DisplayName("MCP artifact folder (host restart)"), Description("Empty uses the per-user MCP Sessions folder. An explicit --artifact-root takes precedence. Restart applies the location.")]
@@ -88,6 +97,8 @@ namespace SiemensMCPServer
         public string RecoveryChecks => "Single-attempt plans, retained evidence and generation binding; no automatic uncertain-write retry";
         [JsonIgnore, Category("8. Always enforced"), DisplayName("PLC and API restrictions")]
         public string NativeScope => "PLC Offline checks, supported API/type limits, protected standard cycles; no online control/download";
+        [JsonIgnore, Category("8. Always enforced"), DisplayName("F-CPU safety protection")]
+        public string SafetyProtection => "Hard write-block on F_LAD/F_FBD/F_DB/F_STL safety blocks and failsafe XML; read/list only";
         [JsonIgnore, Category("8. Always enforced"), DisplayName("File and parser protections")]
         public string FileChecks => "Bounded files, safe paths, hash-verified packages, XML/YAML/workbook validation";
         [JsonIgnore, Category("8. Always enforced"), DisplayName("External authorization")]
@@ -110,7 +121,11 @@ namespace SiemensMCPServer
             Range(AnalysisQueueCapacity, 1, 1000, nameof(AnalysisQueueCapacity));
             Range(ControlQueueCapacity, 1, 1000, nameof(ControlQueueCapacity));
             Range(WorkerTimeoutSeconds, 1, 600, nameof(WorkerTimeoutSeconds));
+            Range(MaxTiaArchiveMiB, 64, 4096, nameof(MaxTiaArchiveMiB));
             ValidatePath(RequiredProjectPath); ValidatePath(DesktopEvidenceRoot); ValidatePath(McpArtifactRoot);
+            ValidateReadOnlyPaths(ReadOnlyProjectPaths);
+            ValidateAllowedGroups(AllowedWriteGroups);
+            ValidateProtectedPatterns(ProtectedObjectPatterns);
         }
         private static void Range(int value, int min, int max, string name)
         { if (value < min || value > max) throw new InvalidDataException(name + " must be " + min + ".." + max + "."); }
@@ -120,6 +135,38 @@ namespace SiemensMCPServer
             if (path.Length != 0 && (!Path.IsPathRooted(path) || path.StartsWith("\\", StringComparison.Ordinal) && !path.StartsWith("\\\\", StringComparison.Ordinal)
                 || !string.Equals(Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar), path.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException("Safeguards paths must be normalized absolute paths, or empty for the default.");
+        }
+        private static void ValidateReadOnlyPaths(string[] paths)
+        {
+            if (paths == null || paths.Length > 128) throw new InvalidDataException("ReadOnlyProjectPaths must contain 0..128 normalized absolute paths.");
+            foreach (var p in paths)
+            {
+                if (string.IsNullOrWhiteSpace(p)) throw new InvalidDataException("ReadOnlyProjectPaths entries cannot be empty.");
+                ValidatePath(p);
+            }
+        }
+        private static void ValidateAllowedGroups(string[] groups)
+        {
+            if (groups == null || groups.Length > 128) throw new InvalidDataException("AllowedWriteGroups must contain 0..128 slash-separated group paths.");
+            foreach (var g in groups)
+            {
+                if (string.IsNullOrWhiteSpace(g) || g.Length > 512 || g.Any(char.IsControl) || g.IndexOf('\\') >= 0)
+                    throw new InvalidDataException("AllowedWriteGroups entries must be non-empty slash-separated group paths.");
+                string[] parts = g.Split('/');
+                if (parts.Length > 16 || parts.Any(seg => seg.Length == 0 || seg.Trim() != seg || seg == "." || seg == ".."))
+                    throw new InvalidDataException("AllowedWriteGroups entries cannot contain empty, leading/trailing slash, or dot segments.");
+            }
+        }
+        private static void ValidateProtectedPatterns(string[] patterns)
+        {
+            if (patterns == null || patterns.Length > 128) throw new InvalidDataException("ProtectedObjectPatterns must contain 0..128 regular expressions.");
+            foreach (var pattern in patterns)
+            {
+                if (string.IsNullOrWhiteSpace(pattern) || pattern.Length > 256 || pattern.Any(char.IsControl))
+                    throw new InvalidDataException("ProtectedObjectPatterns entries must be bounded non-empty regular expressions.");
+                try { _ = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)); }
+                catch (ArgumentException ex) { throw new InvalidDataException("Invalid regex in ProtectedObjectPatterns: " + ex.Message, ex); }
+            }
         }
         internal void Require(GuardedOperation operation, bool mcp = false)
         {
@@ -138,6 +185,103 @@ namespace SiemensMCPServer
             Validate();
             if (RequiredProjectPath.Length != 0 && !string.Equals(Path.GetFullPath(path), Path.GetFullPath(RequiredProjectPath), StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The selected project is outside the required Safeguards project scope.");
+        }
+        /// <summary>
+        /// 判断目标工程是否命中强制只读清单（支持精确 .ap16 文件路径或所在生产主工程目录前缀）。
+        /// </summary>
+        internal bool IsReadOnlyProject(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || ReadOnlyProjectPaths == null || ReadOnlyProjectPaths.Length == 0) return false;
+            string full = Path.GetFullPath(path!).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            foreach (var ro in ReadOnlyProjectPaths)
+            {
+                string roFull = Path.GetFullPath(ro).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(full, roFull, StringComparison.OrdinalIgnoreCase) ||
+                    full.StartsWith(roFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+        /// <summary>
+        /// 强制阻断对只读工程的一切写入、编译、保存与重开操作（即使启用了 --allow-writes）。
+        /// </summary>
+        internal void RequireProjectWrite(string? path)
+        {
+            Validate();
+            if (!string.IsNullOrWhiteSpace(path)) RequireProject(path!);
+            if (IsReadOnlyProject(path))
+                throw new InvalidOperationException("The attached project is marked read-only in Safeguards (ReadOnlyProjectPaths); writes, compiles and saves are blocked even with --allow-writes.");
+        }
+        /// <summary>
+        /// 校验对象级写入是否满足只读工程限制、AllowedWriteGroups 分组白名单及 ProtectedObjectPatterns 黑名单。
+        /// </summary>
+        internal void RequireWriteTarget(string? projectPath, string? targetPath, string? objectName = null, string? explicitGroup = null)
+        {
+            RequireProjectWrite(projectPath);
+            string logicalGroup = explicitGroup != null ? explicitGroup.Trim('/') : ExtractGroupPath(targetPath);
+            string logicalFull = ExtractLogicalPath(targetPath);
+
+            if (AllowedWriteGroups.Length > 0)
+            {
+                bool matchedGroup = !string.IsNullOrEmpty(logicalGroup) && AllowedWriteGroups.Any(allowed =>
+                    string.Equals(logicalGroup, allowed, StringComparison.OrdinalIgnoreCase) ||
+                    logicalGroup.StartsWith(allowed + "/", StringComparison.OrdinalIgnoreCase));
+                if (!matchedGroup)
+                    throw new InvalidOperationException("Target group '" + (logicalGroup.Length == 0 ? "<root>" : logicalGroup) + "' is outside AllowedWriteGroups in Safeguards.");
+            }
+
+            if (ProtectedObjectPatterns.Length > 0)
+            {
+                var candidates = new[] { targetPath, logicalFull, logicalGroup, objectName }
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                foreach (var pattern in ProtectedObjectPatterns)
+                {
+                    var rx = new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+                    foreach (var candidate in candidates)
+                    {
+                        if (rx.IsMatch(candidate!))
+                            throw new InvalidOperationException("Target '" + candidate + "' is blocked by Safeguards ProtectedObjectPatterns ('" + pattern + "').");
+                    }
+                }
+            }
+        }
+        private static string ExtractGroupPath(string? targetPath)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath)) return "";
+            string[] segments = targetPath!.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            // Openness 对象路径形如 BlockGroup/Groups/n:Sandbox/Groups/n:Area1/Blocks/n:FC1
+            if (segments.Any(s => s.StartsWith("n:", StringComparison.Ordinal) || s.StartsWith("i:", StringComparison.Ordinal)))
+            {
+                var groups = new List<string>();
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    if ((segments[i] == "Groups" || segments[i] == "Folders") && i + 1 < segments.Length && segments[i + 1].StartsWith("n:", StringComparison.Ordinal))
+                    {
+                        groups.Add(Uri.UnescapeDataString(segments[i + 1].Substring(2)));
+                        i++;
+                    }
+                }
+                return string.Join("/", groups);
+            }
+            return targetPath!.Trim('/');
+        }
+        private static string ExtractLogicalPath(string? targetPath)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath)) return "";
+            string[] segments = targetPath!.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            var named = new List<string>();
+            foreach (var seg in segments)
+            {
+                if (seg.StartsWith("n:", StringComparison.Ordinal))
+                    named.Add(Uri.UnescapeDataString(seg.Substring(2)));
+                else if (seg != "BlockGroup" && seg != "TypeGroup" && seg != "TagTableGroup" && seg != "ExternalSourceGroup" &&
+                         seg != "ScreenFolder" && seg != "TagFolder" && seg != "Groups" && seg != "Folders" &&
+                         seg != "Blocks" && seg != "Types" && seg != "TagTables" && seg != "Screens" && !seg.StartsWith("i:", StringComparison.Ordinal))
+                    named.Add(seg);
+            }
+            return string.Join("/", named);
         }
     }
 

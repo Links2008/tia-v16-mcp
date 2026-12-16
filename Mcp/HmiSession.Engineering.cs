@@ -31,18 +31,24 @@ namespace SiemensMCPServer.Mcp
         }
         public object ReadEngineeringObject(string targetId, string path)
         {
+            object node = ResolveEngineering(targetId, path);
             var state = ReadEngineering(targetId, path);
-            return new { fingerprint = state.Fingerprint, state, sharedProjectGraphicsPath = FindEngineeringReference(targetId).Family == "plc" ? null : "$projectGraphics", fingerprintScope = "Returned attributes, child identities, and advertised operations; child content requires its own read." };
+            bool safetyProtected = SafetyGuard.IsSafetyObject(node, out _);
+            return new { fingerprint = state.Fingerprint, state, safetyProtected, sharedProjectGraphicsPath = FindEngineeringReference(targetId).Family == "plc" ? null : "$projectGraphics", fingerprintScope = "Returned attributes, child identities, and advertised operations; child content requires its own read." };
         }
         public object PreviewEngineering(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits,
             string nativeType, CreationArgument[]? arguments, string sourceDirectory, bool overwrite)
         {
-            CheckProject(); return engineeringWorkflow!.Preview(action, targetId, path, fingerprint, edits, nativeType, arguments, sourceDirectory, overwrite);
+            RequireWriteTarget(path);
+            SafetyGuard.RequireNotSafety(ResolveEngineering(targetId, path), "preview:" + action);
+            if ((action == "import" || action == "bundle") && !string.IsNullOrWhiteSpace(sourceDirectory))
+                SafetyGuard.RequireNotSafetyDirectory(sourceDirectory, "preview:" + action);
+            return engineeringWorkflow!.Preview(action, targetId, path, fingerprint, edits, nativeType, arguments, sourceDirectory, overwrite);
         }
-        public object ApplyEngineeringPlan(string planId, string candidateSha256) { CheckProject(); return engineeringWorkflow!.Apply(planId, candidateSha256); }
+        public object ApplyEngineeringPlan(string planId, string candidateSha256) { RequireProjectWrite(); return engineeringWorkflow!.Apply(planId, candidateSha256); }
         public object PreviewEngineeringBatch(EngineeringBatchItem[] items)
         {
-            CheckProject();
+            RequireProjectWrite();
             return engineeringWorkflow!.PreviewBatch(items, item => {
                 if (item.Family == "plc") { FindPlcReference(item.TargetId); RequireOfflineIfPlc(item.TargetId); }
                 else FindReference(item.TargetId);
@@ -55,7 +61,10 @@ namespace SiemensMCPServer.Mcp
             if (plan.Action == "source") return ValidatePlcSource(plan, directory);
             if (plan.Action == "import")
             {
+                RequireWriteTarget(plan.Before.Path);
                 object target = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
+                SafetyGuard.RequireNotSafety(target, "validate-import");
+                SafetyGuard.RequireNotSafetyDirectory(directory, "validate-import");
                 TransferNative.ValidateImport(target, directory, plan.Overwrite);
                 return new[] { new { importPath = plan.Before.Path, sourceDirectory = "candidate-files" } };
             }
@@ -66,10 +75,17 @@ namespace SiemensMCPServer.Mcp
                     throw new ArgumentException("Unified bundle imports require overwrite=true to acknowledge native replacement scope.");
                 if (plan.Before.Path.Length != 0 && resource.ImportPath != plan.Before.Path && !resource.ImportPath.StartsWith(plan.Before.Path + "/", StringComparison.Ordinal))
                     throw new InvalidOperationException("Bundle imports outside the selected subtree.");
+                RequireWriteTarget(resource.ImportPath, resource.Path);
+                string resourceDirectory = TransferBundle.SafePath(directory, resource.SourceDirectory);
+                SafetyGuard.RequireNotSafetyDirectory(resourceDirectory, "validate-bundle");
                 object? target = null;
                 try { target = ResolveEngineering(plan.Before.TargetId, resource.ImportPath); }
                 catch (InvalidOperationException) { /* Missing folder hierarchy is checked and created inside the transaction. */ }
-                if (target != null) TransferNative.ValidateImport(target, TransferBundle.SafePath(directory, resource.SourceDirectory), plan.Overwrite, skipExistingCycles: true);
+                if (target != null)
+                {
+                    SafetyGuard.RequireNotSafety(target, "validate-bundle");
+                    TransferNative.ValidateImport(target, resourceDirectory, plan.Overwrite, skipExistingCycles: true);
+                }
             }
             return resources;
         }
@@ -94,19 +110,19 @@ namespace SiemensMCPServer.Mcp
             RequireOfflineIfPlc(targetId);
             object node = ResolveEngineering(targetId, path);
             Directory.CreateDirectory(directory);
-            var entries = new List<object>(); var failures = new List<object>(); int count = 0;
-            ExportNode(node, path, directory, entries, failures, ref count, 0, pass);
+            var entries = new List<object>(); var failures = new List<object>(); var skippedProtected = new List<object>(); int count = 0;
+            ExportNode(node, path, directory, entries, failures, skippedProtected, ref count, 0, pass);
             if (path == "" && FindEngineeringReference(targetId).Family != "plc")
             {
-                try { ExportNode(ResolveEngineering(targetId, "$projectGraphics"), "$projectGraphics", directory, entries, failures, ref count, 0, pass); }
+                try { ExportNode(ResolveEngineering(targetId, "$projectGraphics"), "$projectGraphics", directory, entries, failures, skippedProtected, ref count, 0, pass); }
                 catch (Exception ex) { failures.Add(new { path = "$projectGraphics", error = ex.GetBaseException().Message }); }
             }
-            File.WriteAllText(Path.Combine(directory, "export-index.json"), JsonSerializer.Serialize(new { format = "tia-engineering-export-v1", family = FindEngineeringReference(targetId).Family, targetId, path, entries, failures }, JsonDefaults.Options), new UTF8Encoding(false));
+            File.WriteAllText(Path.Combine(directory, "export-index.json"), JsonSerializer.Serialize(new { format = "tia-engineering-export-v1", family = FindEngineeringReference(targetId).Family, targetId, path, entries, skippedProtected, failures }, JsonDefaults.Options), new UTF8Encoding(false));
             var files = TransferFiles.Inventory(directory);
             if (requireComplete) WriteMetrics(directory, pass, files);
             if (requireComplete && failures.Count != 0) throw new InvalidOperationException("A complete baseline export is required for import. Inspect export-index.json for unsupported or failed objects.");
             return new { targetId, path, artifactDirectory = directory, files, sha256 = TransferFiles.Hash(files), exportedResources = entries.Count,
-                failures, complete = failures.Count == 0, scope = "All API-visible descendants with metadata snapshots; native XML/YAML/JS and sidecars where export exists. This is not a complete TIA project backup." };
+                skippedProtected, failures, complete = failures.Count == 0, scope = "All API-visible descendants with metadata snapshots; native XML/YAML/JS and sidecars where export exists. Bystander know-how/safety blocks retain metadata snapshots in skippedProtected. This is not a complete TIA project backup." };
         }
         private static void WriteMetrics(string directory, ExportPass pass, TransferFile[] files)
         {
@@ -116,13 +132,23 @@ namespace SiemensMCPServer.Mcp
                 bytes = files.Sum(f => f.Bytes), elapsedMs = pass.Clock.ElapsedMilliseconds
             }, JsonDefaults.Options), new UTF8Encoding(false));
         }
-        private static void ExportNode(object node, string path, string directory, List<object> entries, List<object> failures, ref int count, int depth, ExportPass pass)
+        private static void ExportNode(object node, string path, string directory, List<object> entries, List<object> failures, List<object> skippedProtected, ref int count, int depth, ExportPass pass)
         {
             if (depth > 64 || count >= 20000) throw new InvalidOperationException("Export traversal limit reached.");
             string relative = "objects/" + (count++).ToString("D5", System.Globalization.CultureInfo.InvariantCulture);
             string target = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)); Directory.CreateDirectory(target);
             var state = EngineeringNative.Read(node, "", path, pass, out var children);
             File.WriteAllText(Path.Combine(target, "object.json"), JsonSerializer.Serialize(state, JsonDefaults.Options), new UTF8Encoding(false));
+            // 旁观加密块与旁观 F-CPU 安全块仅保留元数据快照并记入 skippedProtected，不因不可导出 XML 而阻断无关目标的基线导出；
+            // 若显式操作根目标自身（depth == 0）受保护或导出失败，仍严格报错拦截。
+            bool isBystander = depth > 0;
+            bool isSafety = SafetyGuard.IsSafetyObject(node, out string safetyReason);
+            bool isLocked = SafetyGuard.IsKnowHowProtectedObject(node);
+            if (isBystander && (isSafety || isLocked))
+            {
+                skippedProtected.Add(new { path, nativeType = state.NativeType, reason = isSafety ? "safety:" + safetyReason : "know-how-protected" });
+                return;
+            }
             if (state.Errors.Length != 0) failures.Add(new { path, errors = state.Errors });
             if (state.CanExport)
             {
@@ -146,7 +172,7 @@ namespace SiemensMCPServer.Mcp
                 string childPath = EngineeringNative.Join(path, child.Key);
                 try
                 {
-                    ExportNode(child.Value, childPath, directory, entries, failures, ref count, depth + 1, pass);
+                    ExportNode(child.Value, childPath, directory, entries, failures, skippedProtected, ref count, depth + 1, pass);
                 }
                 catch (Exception ex) { failures.Add(new { path = childPath, error = ex.GetBaseException().Message }); }
             }
@@ -156,7 +182,11 @@ namespace SiemensMCPServer.Mcp
         {
             using (var exclusive = portal!.ExclusiveAccess("Codex HMI " + plan.Action))
             {
-                CheckProject(); RequireOfflineIfPlc(plan.Before.TargetId); object node = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
+                RequireWriteTarget(plan.Before.Path, plan.Placement?.Name, explicitGroup: plan.Placement?.TargetGroup);
+                RequireOfflineIfPlc(plan.Before.TargetId); object node = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
+                SafetyGuard.RequireNotSafety(node, "apply:" + plan.Action);
+                if (plan.Action == "import")
+                    SafetyGuard.RequireNotSafetyDirectory(Path.Combine(plan.Directory, "candidate-files"), "apply:import");
                 var current = ReadEngineering(plan.Before.TargetId, plan.Before.Path);
                 if (current.Fingerprint != plan.Before.Fingerprint) throw new InvalidOperationException("Object changed since preview; read it again.");
                 if (plan.Action == "import" || plan.Action == "bundle" || plan.Action == "delete" || plan.Action == "source")
@@ -237,8 +267,11 @@ namespace SiemensMCPServer.Mcp
                 // A category export may be imported only within its selected subtree.
                 if (plan.Before.Path.Length != 0 && resource.ImportPath != plan.Before.Path && !resource.ImportPath.StartsWith(plan.Before.Path + "/", StringComparison.Ordinal))
                     throw new InvalidOperationException("Bundle import path is outside the selected subtree.");
+                RequireWriteTarget(resource.ImportPath, resource.Path);
                 object target = EnsureBundleFolder(plan.Before.TargetId, resource.ImportPath, snapshots);
+                SafetyGuard.RequireNotSafety(target, "apply:bundle");
                 string source = TransferBundle.SafePath(directory, resource.SourceDirectory);
+                SafetyGuard.RequireNotSafetyDirectory(source, "apply:bundle");
                 if (target.GetType().FullName!.StartsWith("Siemens.Engineering.Hmi.Cycle.", StringComparison.Ordinal))
                 {
                     string name = TransferFiles.XmlObjectName(File.ReadAllText(Directory.GetFiles(source, "*.xml").Single()));

@@ -155,4 +155,97 @@ public sealed class SafeguardTests
         public string ReadTextList(string hmiId, string listName) => Xml;
         public void ImportTextList(string hmiId, string listName, string fingerprint, string candidateXml) { Imports++; Xml = candidateXml; }
     }
+
+    [Fact]
+    public void ReadOnlyProjectsAllowedGroupsAndProtectedPatternsEnforceWriteBoundaries()
+    {
+        using var temp = new Scratch();
+        string prodDir = Path.Combine(temp.Root, "Prod");
+        string prodCopyDir = Path.Combine(temp.Root, "ProdCopy");
+        string prodProject = Path.Combine(prodDir, "Line1.ap16");
+        string copyProject = Path.Combine(prodCopyDir, "Line1.ap16");
+
+        var settings = new SafeguardSettings
+        {
+            ReadOnlyProjectPaths = new[] { prodDir },
+            AllowedWriteGroups = new[] { "Sandbox", "Area1/Draft" },
+            ProtectedObjectPatterns = new[] { "^Interlock_", "EmergencyStop", "^OB1$" },
+            MaxTiaArchiveMiB = 1024
+        };
+        settings.Validate();
+
+        // 只读主工程允许只读检查，但严禁写入；同前缀兄弟目录不受误伤
+        settings.RequireProject(prodProject);
+        Assert.True(settings.IsReadOnlyProject(prodProject));
+        Assert.False(settings.IsReadOnlyProject(copyProject));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireProjectWrite(prodProject));
+        settings.RequireProjectWrite(copyProject);
+
+        // 分组白名单校验
+        settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:MotorCtrl", "MotorCtrl");
+        settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Area1/Groups/n:Draft/Groups/n:Sub/Blocks/n:ValveFB", "ValveFB");
+        settings.RequireWriteTarget(copyProject, "", "DemoFC", explicitGroup: "Sandbox");
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "DemoFC"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Production/Blocks/n:MotorCtrl", "MotorCtrl"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "DemoFC", explicitGroup: "Sandbox2"));
+
+        // 受保护对象正则黑名单校验
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:Interlock_Main", "Interlock_Main"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:EmergencyStop_FB", "EmergencyStop_FB"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "OB1", explicitGroup: "Sandbox"));
+
+        // 非法边界配置在 Validate 时硬拒绝
+        Assert.Throws<InvalidDataException>(() => new SafeguardSettings { MaxTiaArchiveMiB = 63 }.Validate());
+        Assert.Throws<InvalidDataException>(() => new SafeguardSettings { MaxTiaArchiveMiB = 4097 }.Validate());
+        Assert.Throws<InvalidDataException>(() => new SafeguardSettings { ReadOnlyProjectPaths = new[] { "relative\\path" } }.Validate());
+        Assert.Throws<InvalidDataException>(() => new SafeguardSettings { AllowedWriteGroups = new[] { "../Escape" } }.Validate());
+        Assert.Throws<InvalidDataException>(() => new SafeguardSettings { ProtectedObjectPatterns = new[] { "[unclosed" } }.Validate());
+    }
+
+    private sealed class FakeBlock
+    {
+        public string Name { get; set; } = "";
+        public string ProgrammingLanguage { get; set; } = "LAD";
+        public bool IsFailsafe { get; set; }
+        public object? Parent { get; set; }
+    }
+
+    [Fact]
+    public void SafetyGuardBlocksFailsafeObjectsXmlAndSourcesWhileAllowingStandardBlocks()
+    {
+        var standardSafetyNamed = new FakeBlock { Name = "SafetyDoor_FB", ProgrammingLanguage = "LAD", IsFailsafe = false };
+        Assert.False(SafetyGuard.IsSafetyObject(standardSafetyNamed, out _));
+        SafetyGuard.RequireNotSafety(standardSafetyNamed, "edit");
+
+        foreach (string lang in new[] { "F_LAD", "F_FBD", "F_DB", "F_STL", "F_CALL", "F_PROG" })
+        {
+            var safeBlock = new FakeBlock { Name = "Main_Safety", ProgrammingLanguage = lang };
+            Assert.True(SafetyGuard.IsSafetyObject(safeBlock, out _));
+            Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafety(safeBlock, "edit"));
+        }
+
+        // 子对象沿 Parent 链上溯识别安全父块
+        var childUnderSafe = new FakeBlock { Name = "CompileUnit", ProgrammingLanguage = "LAD", Parent = new FakeBlock { Name = "F_Main", ProgrammingLanguage = "F_LAD" } };
+        Assert.True(SafetyGuard.IsSafetyObject(childUnderSafe, out _));
+        Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafety(childUnderSafe, "delete"));
+
+        // IsFailsafe 标志对象
+        var failsafeDb = new FakeBlock { Name = "F_SysDB", ProgrammingLanguage = "DB", IsFailsafe = true };
+        Assert.True(SafetyGuard.IsSafetyObject(failsafeDb, out _));
+
+        // XML 拦截与放行
+        string standardXml = "<Document><Engineering version='V16'/><SW.Blocks.FC ID='0'><AttributeList><Name>StandardFC</Name><ProgrammingLanguage>FBD</ProgrammingLanguage></AttributeList></SW.Blocks.FC></Document>";
+        SafetyGuard.RequireNotSafetyXml(TransferFiles.Xml(standardXml), "import");
+        foreach (string lang in new[] { "F_LAD", "F_FBD", "F_DB", "F_STL" })
+        {
+            string badXml = standardXml.Replace("<ProgrammingLanguage>FBD</ProgrammingLanguage>", "<ProgrammingLanguage>" + lang + "</ProgrammingLanguage>");
+            Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetyXml(TransferFiles.Xml(badXml), "import"));
+        }
+        string failsafeTagXml = standardXml.Replace("<ProgrammingLanguage>FBD</ProgrammingLanguage>", "<ProgrammingLanguage>DB</ProgrammingLanguage><IsFailsafe>true</IsFailsafe>");
+        Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetyXml(TransferFiles.Xml(failsafeTagXml), "import"));
+
+        // 源码标记拦截与放行
+        SafetyGuard.RequireNotSafetySource("FUNCTION \"Normal\" : Void\nBEGIN\nEND_FUNCTION", "source");
+        Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetySource("FUNCTION_BLOCK \"FB1\"\n{ S7_Failsafe := 'TRUE' }\nBEGIN\nEND_FUNCTION_BLOCK", "source"));
+    }
 }

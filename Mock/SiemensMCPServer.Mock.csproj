@@ -21,7 +21,7 @@
     <Compile Include="../Mcp/TransferFiles.cs;../Mcp/TransferBundle.cs;../Mcp/TransferManifest.cs;../Mcp/TransferZip.cs;../Mcp/NativeXmlIds.cs" Link="Mcp/%(Filename)%(Extension)" />
     <Compile Include="../Mcp/ClassicXmlDocument.cs;../Mcp/ClassicXmlBehaviors.cs;../Mcp/ClassicBehaviorOperations.cs;../Mcp/ClassicXmlLayout.cs;../Mcp/ClassicScreenText.cs;../Mcp/ClassicScreenItems.cs;../Mcp/ClassicReferences.cs;../Mcp/ClassicTextListValidation.cs;../Mcp/ClassicTextListEvidence.cs" Link="Mcp/%(Filename)%(Extension)" />
     <Compile Include="../Mcp/ClassicXmlGrid.cs;../Mcp/ClassicXmlDrawing.cs;../Mcp/ClassicDrawingAttachments.cs" Link="Mcp/%(Filename)%(Extension)" />
-    <Compile Include="../Mcp/UnifiedTextListDocument.cs;../Mcp/UnifiedObjectState.cs;../Mcp/PlcSourceFiles.cs;../Mcp/PlcInspection.cs;../Mcp/PlcPolicy.cs;../Mcp/LibraryInspection.cs;../Mcp/LibraryCatalogReader.cs" Link="Mcp/%(Filename)%(Extension)" />
+    <Compile Include="../Mcp/UnifiedTextListDocument.cs;../Mcp/UnifiedObjectState.cs;../Mcp/PlcSourceFiles.cs;../Mcp/SafetyGuard.cs;../Mcp/PlcInspection.cs;../Mcp/PlcPolicy.cs;../Mcp/LibraryInspection.cs;../Mcp/LibraryCatalogReader.cs" Link="Mcp/%(Filename)%(Extension)" />
     <Compile Include="../Mcp/ProjectTextInspection.cs;../Mcp/ProjectTextWorkbook.cs;../Mcp/ProjectTextTranslations.cs;../Mcp/ProjectTranslationFiles.cs" Link="Mcp/%(Filename)%(Extension)" />
     <Compile Include="../Offline/BoundedInputStream.cs" Link="Mcp/BoundedInputStream.cs" />
   </ItemGroup>

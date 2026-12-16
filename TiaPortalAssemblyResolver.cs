@@ -14,6 +14,7 @@ namespace SiemensMCPServer
         private const string V21BaseAssemblyName = "Siemens.Engineering.Base";
 
         private static CompatibleInstallation _selectedInstallation;
+        private static int _assemblyResolveRegistered;
 
         public static string SelectedEngineeringVersion
         {
@@ -54,7 +55,8 @@ namespace SiemensMCPServer
                 throw new InvalidOperationException("The selected TIA Portal version does not provide the Openness API required by this build.");
 
             _selectedInstallation = selected;
-            AppDomain.CurrentDomain.AssemblyResolve += ResolveSiemensEngineeringAssembly;
+            if (System.Threading.Interlocked.Exchange(ref _assemblyResolveRegistered, 1) == 0)
+                AppDomain.CurrentDomain.AssemblyResolve += ResolveSiemensEngineeringAssembly;
         }
 
         private static Assembly ResolveSiemensEngineeringAssembly(object sender, ResolveEventArgs args)
@@ -188,6 +190,8 @@ namespace SiemensMCPServer
                 if (!Path.IsPathRooted(v16Directory)) throw new InvalidOperationException("The V16 Openness API directory must be absolute.");
                 v16Directory = Path.GetFullPath(v16Directory);
                 string basePath = Path.Combine(v16Directory, LegacyBaseAssemblyName + ".dll");
+                if (!File.Exists(basePath))
+                    throw new InvalidOperationException("SIEMENS_MCP_V16_API_DIRECTORY does not contain " + LegacyBaseAssemblyName + ".dll: " + basePath);
                 SiemensApiTypes.RequireIdentity(referencedBase, AssemblyName.GetAssemblyName(basePath));
                 installations["V16"] = new CompatibleInstallation("16.0", "V16", v16Directory);
             }

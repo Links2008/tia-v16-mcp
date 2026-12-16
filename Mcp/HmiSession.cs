@@ -68,22 +68,22 @@ namespace SiemensMCPServer.Mcp
 
         public object PreviewUnified(string hmiId, string screenPath, string itemPath, string expectedFingerprint, UnifiedEdit[] edits)
         {
-            CheckProject();
+            RequireWriteTarget(screenPath, itemPath);
             return unifiedWorkflow!.Preview(hmiId, screenPath, itemPath, expectedFingerprint, edits);
         }
 
         public object ApplyUnified(string planId, string candidateSha256)
         {
-            CheckProject();
+            RequireProjectWrite();
             return unifiedWorkflow!.Apply(planId, candidateSha256);
         }
 
         public void WriteUnified(UnifiedObjectState before, UnifiedObjectState candidate)
         {
-            CheckProject();
+            RequireWriteTarget(before.ScreenPath, before.ItemPath);
             using (var exclusive = portal!.ExclusiveAccess("Codex Unified screen edit"))
             {
-                CheckProject();
+                RequireWriteTarget(before.ScreenPath, before.ItemPath);
                 object native = UnifiedNative.FindObject(FindUnifiedSoftware(before.HmiId), before.ScreenPath, before.ItemPath);
                 var current = UnifiedNative.Read(native, before.HmiId, before.ScreenPath, before.ItemPath);
                 if (current.Fingerprint != before.Fingerprint) throw new InvalidOperationException("Unified object changed since preview. Read it again.");
@@ -130,7 +130,9 @@ namespace SiemensMCPServer.Mcp
         public object Status()
         {
             if (project != null) CheckProject();
-            return new { attached = project != null, processId, projectPath, projectModified = project?.IsModified, textListWorkflow = workflow?.Status(),
+            return new { attached = project != null, processId, projectPath, projectModified = project?.IsModified,
+                projectReadOnly = projectPath != null && safeguards().IsReadOnlyProject(projectPath),
+                textListWorkflow = workflow?.Status(),
                 softwareOwnership = project == null ? "not-attached" : ownsPortal ? "session-owned" : "attached-user-owned",
                 nativeApplicationLaunchedByThisSession = ownsPortal, closeNativeApplicationOnDispose = ownsPortal,
                 plcTargets = project == null ? Array.Empty<object>() : SoftwareCatalog.Discover(project).Where(s => s.Family == "plc")
@@ -161,18 +163,19 @@ namespace SiemensMCPServer.Mcp
 
         public object Preview(string hmiId, string listName, string expectedFingerprint, TextEdit[] edits)
         {
-            CheckProject();
+            RequireWriteTarget("", listName);
             return workflow!.Preview(hmiId, listName, expectedFingerprint, edits);
         }
 
         public object Apply(string planId, string candidateSha256)
         {
-            CheckProject();
+            RequireProjectWrite();
             return workflow!.Apply(planId, candidateSha256);
         }
 
         public object PreviewClassicTextStructure(string hmiId, string listName, string expectedFingerprint, ClassicTextListChange[] changes)
         {
+            RequireWriteTarget("", listName);
             FindClassicHmi(hmiId);
             TextListDocument.RequireNativeStructureSupport(typeof(Project).Assembly.GetName().Version, changes);
             return workflow!.PreviewStructure(hmiId, listName, expectedFingerprint, changes, project!.LanguageSettings.ActiveLanguages.Select(l => l.Culture.Name).ToArray());
@@ -202,6 +205,7 @@ namespace SiemensMCPServer.Mcp
 
         public void ImportTextList(string hmiId, string listName, string expectedFingerprint, string candidateXml)
         {
+            RequireWriteTarget("", listName);
             if (FindReference(hmiId).Family == "unified")
             {
                 ImportUnifiedTextList(hmiId, listName, expectedFingerprint, candidateXml);
@@ -270,7 +274,7 @@ namespace SiemensMCPServer.Mcp
 
         public object Compile(string hmiId)
         {
-            CheckProject();
+            RequireProjectWrite();
             using (var exclusive = portal!.ExclusiveAccess("Codex HMI compile"))
             {
                 var reference = FindReference(hmiId);
@@ -318,11 +322,11 @@ namespace SiemensMCPServer.Mcp
 
         public object Save(string expectedProjectPath)
         {
-            CheckProject();
+            RequireProjectWrite();
             if (!SamePath(expectedProjectPath, projectPath!)) throw new InvalidOperationException("Expected project path does not match the attached project.");
             using (var exclusive = portal!.ExclusiveAccess("Codex save project"))
             {
-                CheckProject();
+                RequireProjectWrite();
                 project!.Save();
             }
             return new { projectPath, processId, projectSaved = true, downloadPerformed = false, toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly) };
@@ -360,12 +364,12 @@ namespace SiemensMCPServer.Mcp
 
         public object Reopen(string expectedProjectPath)
         {
-            CheckProject();
+            RequireProjectWrite();
             RequireExpectedPath(expectedProjectPath);
             string expected = projectPath!;
             using (var exclusive = portal!.ExclusiveAccess("Codex reopen saved project"))
             {
-                CheckProject();
+                RequireProjectWrite();
                 if (project!.IsModified) throw new InvalidOperationException("Project has unsaved changes. Reopen refuses to discard them; save within the user's authorization first.");
                 if (!File.Exists(expected)) throw new FileNotFoundException("The saved project file is missing.", expected);
                 try
@@ -382,8 +386,10 @@ namespace SiemensMCPServer.Mcp
                 }
                 catch
                 {
-                    // Keep the TIA process alive. Reattach explicitly after inspecting its state.
-                    project = null; projectPath = null; processId = null; hmis = new List<HmiReference>();
+                    // 若是后台私有无头 TIA 实例，彻底释放避免 ownsPortal 悬空锁死后续 Attach/Create/Retrieve；
+                    // 若是附着的用户前台 TIA 实例，保持进程存活供人工核查后重新附着。
+                    if (ownsPortal) Dispose();
+                    else { project = null; projectPath = null; processId = null; hmis = new List<HmiReference>(); }
                     throw;
                 }
             }
@@ -459,6 +465,16 @@ namespace SiemensMCPServer.Mcp
             if (portal == null || project == null || projectPath == null) throw new InvalidOperationException("Attach to a project first.");
             if (portal.Projects.Count != 1 || !portal.Projects[0].Equals(project) || project.Path == null || !SamePath(project.Path.FullName, projectPath))
                 throw new InvalidOperationException("The attached project changed. Reattach before continuing.");
+        }
+        private void RequireProjectWrite()
+        {
+            CheckProject();
+            safeguards().RequireProjectWrite(projectPath);
+        }
+        private void RequireWriteTarget(string? targetPath, string? objectName = null, string? explicitGroup = null)
+        {
+            CheckProject();
+            safeguards().RequireWriteTarget(projectPath, targetPath, objectName, explicitGroup);
         }
         private static bool SamePath(string left, string right) { return string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase); }
 

@@ -13,6 +13,7 @@ if ($Mode -eq 'Offline') {
 } else {
     $diagnosis = & (Join-Path $PSScriptRoot 'Test-V16Environment.ps1') -InstallRoot $InstallRoot -Json | ConvertFrom-Json
     if (-not $diagnosis.readyForBuild) { throw '缺少 V16 Openness，无法启动原生工程服务。可先使用 Offline 模式。' }
+    if ($diagnosis.opennessGroup -eq 'absent') { throw '当前 Windows 用户不在 Siemens TIA Openness 用户组中，请加入该组并重新登录后再启动原生模式。' }
     $executable = Join-Path $PackageRoot 'server\SiemensMCPServer.Mcp.exe'
     if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw '未找到 MCP 主程序，请检查运行包是否完整解压。' }
     if (-not $ArtifactRoot) { $ArtifactRoot = Join-Path $PackageRoot 'session-artifacts' }

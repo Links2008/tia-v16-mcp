@@ -15,26 +15,30 @@ namespace SiemensMCPServer.Extensions
         private readonly XDocument document;
         private readonly XElement block;
         private readonly XElement[] networks;
+        private readonly string blockLanguage;
         internal string SourceSha256 { get; }
+        private static bool IsFlgLanguage(string? language) => language == "LAD" || language == "FBD";
         internal LadV16Document(string xml)
         {
-            if (xml == null || xml.Length == 0 || xml.Length > 4 * 1024 * 1024) throw new ArgumentException("LAD XML 必须为 1 字符至 4 MiB。");
+            if (xml == null || xml.Length == 0 || xml.Length > 4 * 1024 * 1024) throw new ArgumentException("LAD/FBD XML 必须为 1 字符至 4 MiB。");
             SourceSha256 = TextListDocument.Hash(xml);
             document = TransferFiles.Xml(xml);
             if (document.Root?.Name != "Document") throw new ArgumentException("需要完整原生 Document XML。");
             var elements = document.Descendants().Take(50001).ToArray();
-            if (elements.Length > 50000 || elements.Any(e => e.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("LAD XML 超过元素数或嵌套限制。");
+            if (elements.Length > 50000 || elements.Any(e => e.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("LAD/FBD XML 超过元素数或嵌套限制。");
             var engineering = document.Root.Elements("Engineering").ToArray();
             if (engineering.Length != 1 || (string?)engineering[0].Attribute("version") != "V16") throw new ArgumentException("模板必须来自 Engineering version=V16，不能修改版本号冒充兼容。");
             var blocks = document.Root.Elements().Where(e => e.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal)).ToArray();
-            if (blocks.Length != 1 || !new[] { "SW.Blocks.FC", "SW.Blocks.FB", "SW.Blocks.OB" }.Contains(blocks[0].Name.ToString())) throw new ArgumentException("需要一个完整 LAD FC、FB 或 OB。");
+            if (blocks.Length != 1 || !new[] { "SW.Blocks.FC", "SW.Blocks.FB", "SW.Blocks.OB" }.Contains(blocks[0].Name.ToString())) throw new ArgumentException("需要一个完整 LAD/FBD FC、FB 或 OB。");
             block = blocks[0];
-            if (block.Element("AttributeList")?.Element("ProgrammingLanguage")?.Value != "LAD") throw new ArgumentException("块的 ProgrammingLanguage 必须是 LAD。");
+            blockLanguage = block.Element("AttributeList")?.Element("ProgrammingLanguage")?.Value ?? "";
+            // 明确仅放开标准 LAD 与 FBD（共用 FlgNet/v4）；安全块 F_LAD/F_FBD 仍严格拒绝。
+            if (!IsFlgLanguage(blockLanguage)) throw new ArgumentException("块的 ProgrammingLanguage 必须是 LAD 或 FBD（安全块与非图形语言不支持）。");
             Name(block.Element("AttributeList")?.Element("Name")?.Value);
             var ids = new HashSet<uint>();
             foreach (var id in elements.Attributes("ID")) if (!ids.Add(ObjectId(id.Value))) throw new ArgumentException("文档内存在重复对象 ID。");
             networks = block.Elements("ObjectList").Elements("SW.Blocks.CompileUnit").ToArray();
-            if (networks.Length == 0 || networks.Length > 256) throw new ArgumentException("模板需要 1 至 256 个 LAD 网络。");
+            if (networks.Length == 0 || networks.Length > 256) throw new ArgumentException("模板需要 1 至 256 个 LAD/FBD 网络。");
             if (networks.Any(n => n.Attribute("ID") == null)) throw new ArgumentException("每个网络必须具有原生 ID。");
             foreach (var network in networks) ValidateNetwork(network);
         }
@@ -56,7 +60,7 @@ namespace SiemensMCPServer.Extensions
         {
             var attributes = unit.Element("AttributeList");
             var source = attributes?.Element("NetworkSource");
-            if (attributes?.Element("ProgrammingLanguage")?.Value != "LAD" || source == null || source.Elements().Count() != 1 || source.Elements().Single().Name != Flg + "FlgNet") throw new ArgumentException("本版只处理已核对的 V16 FlgNet/v4 模板；不改写其他命名空间或混合语言网络。");
+            if (!IsFlgLanguage(attributes?.Element("ProgrammingLanguage")?.Value) || source == null || source.Elements().Count() != 1 || source.Elements().Single().Name != Flg + "FlgNet") throw new ArgumentException("本版只处理已核对的 V16 LAD/FBD FlgNet/v4 模板；不改写其他命名空间或混合语言网络。");
             return source.Elements().Single();
         }
         private static void ValidateNetwork(XElement unit)
@@ -127,7 +131,7 @@ namespace SiemensMCPServer.Extensions
             e.Name == Flg + "Call" && !new[] { "FC", "FB" }.Contains((string?)e.Element(Flg + "CallInfo")?.Attribute("BlockType") ?? ""))
             .Select(e => (string?)e.Attribute("Name") ?? "Call:" + (string?)e.Element(Flg + "CallInfo")?.Attribute("BlockType")).Distinct().ToArray();
         internal object Inspect() => new {
-            format = "tia-lad-v16-inspection-v1", engineeringVersion = "V16", sha256 = SourceSha256,
+            format = "tia-lad-v16-inspection-v1", engineeringVersion = "V16", programmingLanguage = blockLanguage, sha256 = SourceSha256,
             blockType = block.Name.LocalName, name = block.Element("AttributeList")!.Element("Name")!.Value,
             declarations = InspectDeclarations(), networks = networks.Select(InspectNetwork).ToArray(), nativeCompileVerified = false,
             validationScope = "离线结构及基础端口检查；不是完整 XSD、符号类型或 Siemens 编译验证。"
@@ -147,10 +151,13 @@ namespace SiemensMCPServer.Extensions
                 requiresNativePortValidation = parts.Elements().Any(p => p.Name == Flg + "Call" || p.Name == Flg + "Part" && !BasicParts.Contains((string?)p.Attribute("Name") ?? "")),
                 symbols = parts.Elements(Flg + "Access").Where(a => a.Element(Flg + "Symbol") != null).Select(a => new {
                     accessUid = (string?)a.Attribute("UId"), scope = (string?)a.Attribute("Scope"),
-                    components = Components(a.Element(Flg + "Symbol")!), editable = SimpleComponents(a.Element(Flg + "Symbol")!) && VariableScope(a)
+                    components = Components(a.Element(Flg + "Symbol")!),
+                    sliceAccessModifiers = SliceModifiers(a.Element(Flg + "Symbol")!),
+                    editable = SimpleComponents(a.Element(Flg + "Symbol")!) && VariableScope(a)
                 }).ToArray(),
                 constants = parts.Elements(Flg + "Access").Where(a => a.Element(Flg + "Constant") != null).Select(a => new {
-                    accessUid = (string?)a.Attribute("UId"), type = a.Element(Flg + "Constant")!.Element(Flg + "ConstantType")?.Value,
+                    accessUid = (string?)a.Attribute("UId"), scope = (string?)a.Attribute("Scope"),
+                    type = a.Element(Flg + "Constant")!.Element(Flg + "ConstantType")?.Value,
                     value = a.Element(Flg + "Constant")!.Element(Flg + "ConstantValue")?.Value, editable = ConstantValue(a) != null
                 }).ToArray(),
                 instances = parts.Elements().Where(p => Instance(p) != null).Select(p => new {
@@ -166,25 +173,30 @@ namespace SiemensMCPServer.Extensions
         private static bool IsEmpty(XElement unit)
         {
             var attributes = unit.Element("AttributeList"); var source = attributes?.Element("NetworkSource");
-            return attributes?.Element("ProgrammingLanguage")?.Value == "LAD" && source != null && !source.HasElements && string.IsNullOrWhiteSpace(source.Value);
+            return IsFlgLanguage(attributes?.Element("ProgrammingLanguage")?.Value) && source != null && !source.HasElements && string.IsNullOrWhiteSpace(source.Value);
         }
         private static bool VariableScope(XElement e) => new[] { "GlobalVariable", "LocalVariable" }.Contains((string?)e.Attribute("Scope") ?? "");
         private static string[] Components(XElement e) => e.Elements(Flg + "Component").Select(c => (string?)c.Attribute("Name") ?? "").ToArray();
+        private static string[] SliceModifiers(XElement e) => e.Elements(Flg + "Component").Select(c => (string?)c.Attribute("SliceAccessModifier") ?? "").ToArray();
+        // 允许纯名称组件及带 SliceAccessModifier 的位片访问组件，拒绝数组/间接访问等复杂结构。
         private static bool SimpleComponents(XElement e) => e.Elements(Flg + "Component").Any()
-            && e.Elements().All(c => c.Name == Flg + "Component" && !c.HasElements && c.Attributes().All(a => a.Name == "Name")
+            && e.Elements().All(c => c.Name == Flg + "Component" && !c.HasElements
+                && c.Attributes().All(a => a.Name == "Name" || a.Name == "SliceAccessModifier")
                 || c.Name == Flg + "Address" && (string?)c.Attribute("Informative") == "true");
         private static XElement? Instance(XElement p) => p.Name == Flg + "Call" ? p.Element(Flg + "CallInfo")?.Element(Flg + "Instance") : p.Element(Flg + "Instance");
         private static XElement? ConstantValue(XElement access)
         {
+            string scope = (string?)access.Attribute("Scope") ?? "";
             var value = access.Element(Flg + "Constant")?.Element(Flg + "ConstantValue");
-            return (string?)access.Attribute("Scope") == "LiteralConstant" && value != null && !value.HasElements ? value : null;
+            // 同时支持字面常量（LiteralConstant）与带类型常量（TypedConstant，如 T#5s / INT#100），仅替换值并保留原类型和作用域。
+            return (scope == "LiteralConstant" || scope == "TypedConstant") && value != null && !value.HasElements ? value : null;
         }
         private XElement FindNetwork(string id) => networks.SingleOrDefault(n => (string?)n.Attribute("ID") == id) ?? throw new ArgumentException("找不到网络 ID: " + id);
         internal void RequireHash(string expected)
         {
             if (!string.Equals(expected, SourceSha256, StringComparison.Ordinal)) throw new InvalidOperationException("输入 XML 已变化；请重新检查后使用返回的 SHA-256。");
         }
-        internal object Build(string name, int number, LadV16NetworkChange[] changes, LadDeclaration[] declarations)
+        internal object Build(string name, int number, LadV16NetworkChange[] changes, LadDeclaration[] declarations, bool includeInspection = true)
         {
             Name(name);
             if (number < 1 || number > 65535) throw new ArgumentException("块号必须在 1..65535；CPU 的实际限制仍由原生编译确认。");
@@ -215,15 +227,15 @@ namespace SiemensMCPServer.Extensions
             var numberField = attributes.Element("Number") ?? throw new ArgumentException("原生模板缺少块号字段。");
             attributes.Element("Name")!.Value = name; numberField.Value = number.ToString(CultureInfo.InvariantCulture);
             EditDeclarations(declarations);
-            return Result();
+            return Result(includeInspection);
         }
-        internal object Edit(LadV16NetworkChange[] changes, LadDeclaration[] declarations)
+        internal object Edit(LadV16NetworkChange[] changes, LadDeclaration[] declarations, bool includeInspection = true)
         {
             if (changes == null || changes.Length != 0 || declarations == null || declarations.Length == 0) ValidateChanges(changes!);
             if (changes.Select(c => c.NetworkId).Distinct(StringComparer.Ordinal).Count() != changes.Length) throw new ArgumentException("同一网络不能在一次修改中重复出现。");
             foreach (var change in changes) Apply(FindNetwork(change.NetworkId), change);
             EditDeclarations(declarations);
-            return Result();
+            return Result(includeInspection);
         }
         private static void ValidateChanges(LadV16NetworkChange[] changes)
         {
@@ -232,10 +244,16 @@ namespace SiemensMCPServer.Extensions
                 if (c.Symbols == null || c.Constants == null || c.Instances == null || c.Texts == null || c.Indices == null ||
                     c.Symbols.Length + c.Constants.Length + c.Instances.Length + c.Texts.Length + c.Indices.Length > 512) throw new ArgumentException("网络参数不能为空数组值 null，或超过 512 项。");
         }
-        private object Result()
+        private object Result(bool includeInspection = true)
         {
             string xml = document.ToString(SaveOptions.DisableFormatting);
             var validated = new LadV16Document(xml);
+            if (!includeInspection)
+            {
+                return new { format = "tia-lad-v16-candidate-v1", xml, sha256 = TextListDocument.Hash(xml), sourceSha256 = SourceSha256,
+                    inspectionOmitted = true, networkCount = validated.networks.Length, nativeCompileVerified = false,
+                    nextStep = "候选需要在 V16 工程副本中导入、编译和读回。实例 DB、符号与类型仍须实际工程确认。" };
+            }
             return new { format = "tia-lad-v16-candidate-v1", xml, sha256 = TextListDocument.Hash(xml), sourceSha256 = SourceSha256,
                 inspection = validated.Inspect(), nativeCompileVerified = false,
                 nextStep = "候选需要在 V16 工程副本中导入、编译和读回。实例 DB、符号与类型仍须实际工程确认。" };
@@ -262,7 +280,7 @@ namespace SiemensMCPServer.Extensions
             {
                 var access = FindPart(parts, constant.AccessUid, true);
                 if (!edits.Add("access:" + Uid(constant.AccessUid))) throw new ArgumentException("同一常量访问被重复修改。");
-                var value = ConstantValue(access) ?? throw new NotSupportedException("只允许现有 LiteralConstant 的标量值。");
+                var value = ConstantValue(access) ?? throw new NotSupportedException("只允许现有 LiteralConstant/TypedConstant 的标量值。");
                 if (value.Value != constant.ExpectedValue) throw new InvalidOperationException("常量旧值不匹配。");
                 if (string.IsNullOrWhiteSpace(constant.Value) || constant.Value.Length > 4096 || constant.Value.Any(char.IsControl)) throw new ArgumentException("常量文本为空、过长或包含控制字符。");
                 value.Value = constant.Value;
@@ -291,8 +309,19 @@ namespace SiemensMCPServer.Extensions
             if (replacement == null || replacement.Length == 0 || replacement.Length > 32) throw new ArgumentException("符号需要 1 至 32 个明确组件名称。");
             foreach (string name in replacement) Name(name);
             var original = value.Elements(Flg + "Component").ToArray();
-            // 保留 Informative 地址等原生元数据；不将用户字符串解释成地址语法。
-            original[0].AddBeforeSelf(replacement.Select(name => new XElement(Flg + "Component", new XAttribute("Name", name))));
+            bool hasSlice = original.Any(c => c.Attribute("SliceAccessModifier") != null);
+            if (hasSlice && replacement.Length != original.Length)
+                throw new ArgumentException("含位片访问（SliceAccessModifier）的符号替换须保持相同分段数量，以精确保留原位片修饰符。");
+            // 保留 Informative 地址和原有位片修饰符等原生元数据；不将用户字符串解释成地址语法。
+            original[0].AddBeforeSelf(replacement.Select((name, idx) => {
+                var el = new XElement(Flg + "Component", new XAttribute("Name", name));
+                if (hasSlice)
+                {
+                    var slice = original[idx].Attribute("SliceAccessModifier");
+                    if (slice != null) el.SetAttributeValue("SliceAccessModifier", slice.Value);
+                }
+                return el;
+            }));
             foreach (var component in original) component.Remove();
         }
     }
