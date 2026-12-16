@@ -76,6 +76,7 @@
     <!-- Share the native transfer adapters with MCP without starting or referencing its host. -->
     <Compile Include="Mcp\EngineeringNative.cs" />
     <Compile Include="Mcp\EngineeringModel.cs" />
+    <Compile Include="Mcp\ExportPass.cs" />
     <Compile Include="Mcp\TransferNative.cs" />
     <Compile Include="Mcp\DirectoryTransferNative.cs" />
     <Compile Include="Mcp\TransferFiles.cs" />
@@ -85,6 +86,7 @@
     <Compile Include="Mcp\NativeXmlIds.cs" />
     <Compile Include="Mcp\JsonDefaults.cs" />
     <Compile Include="Mcp\PlcPolicy.cs" />
+    <Compile Include="Mcp\SafetyGuard.cs" />
     <Compile Include="Desktop\EngineeringTransferSession.cs" />
     <Compile Include="Desktop\EngineeringTransferPanel.cs" />
     <Compile Include="MainForm.cs">

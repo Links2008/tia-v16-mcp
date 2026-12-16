@@ -79,7 +79,7 @@ namespace SiemensMCPServer.Mcp
                 builder.Services.AddSingleton(new NativeGuidance(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "native-guidance")));
                 builder.Services.AddMcpServer(options => {
                     options.ServerInfo = new ModelContextProtocol.Protocol.Implementation { Name = sessionFactory == null ? "siemens-mcp-server" : "siemens-mcp-server-fixture", Version = AppRelease.Identity(typeof(Program).Assembly) };
-                    options.ServerInstructions = "Use explicit TIA process, project path, and HMI IDs. Read a text list, preview edits, and inspect the diff before applying authorized changes. Apply never saves; compile and save are separate tools. Classic and capability-checked Unified operations; use tia_get_api_capabilities and the target family. Do not retry an uncertain write; inspect current state first.";
+                    options.ServerInstructions = "Use explicit TIA process, project path, PLC and HMI IDs. Preview edits and inspect diffs before applying authorized changes; apply never saves, compile and save are separate tools. Background projects created or retrieved in headless TIA close on detach/exit, so save before detaching. F-CPU safety blocks (F_LAD/F_FBD/F_DB/F_STL) and ReadOnlyProjectPaths are hard write-protected (read/inspect/archive only). Do not retry an uncertain write; inspect current state first.";
                 }).WithRequestFilters(filters => filters.AddCallToolFilter(next => async (request, token) => {
                     bool previous = ProgressHeartbeat.Requested.Value;
                     ProgressHeartbeat.Requested.Value = request.Params?.ProgressToken != null;
@@ -92,9 +92,9 @@ namespace SiemensMCPServer.Mcp
                     result.TimeToLive = TimeSpan.FromSeconds(5);
                     result.CacheScope = ModelContextProtocol.Protocol.CacheScope.Private;
                     return result;
-                })).WithStreamServerTransport(new NativeInputStream(Console.OpenStandardInput(), () => {
+                })).WithStreamServerTransport(new NativeInputStream(Console.OpenStandardInput(65536), () => {
                     runtimeInstance?.BeginStop(); NativeHostLifetime.InputEnded();
-                }), Console.OpenStandardOutput()).WithTools<McpTools>().WithTools<NativeGuidanceTools>();
+                }), Console.OpenStandardOutput(65536)).WithTools<McpTools>().WithTools<NativeGuidanceTools>();
                 using (var host = builder.Build()) {
                     var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
                     lifetime.ApplicationStopping.Register(() => { NativeLifecycleDiagnostics.Record("host-stopping"); runtimeInstance?.BeginStop(); NativeHostLifetime.BeginDrain("host-or-stdio-completion"); });

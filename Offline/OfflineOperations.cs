@@ -108,7 +108,12 @@ internal static class OfflineOperations
             result = FeatureOperations.Execute(Plc.Contains(operation, StringComparer.Ordinal) ? "plc" : "comfort", operation, input);
         }
         if (Encoding.UTF8.GetByteCount(result.GetRawText()) > MaxOutputBytes)
-            throw new ArgumentException("Offline result exceeds 1 MiB; reduce the selection or page size.");
+        {
+            string hint = operation == "edit_lad_v16" || operation == "build_lad_v16"
+                ? " For large LAD blocks, pass includeInspection=false to omit the repeated inspection payload."
+                : "";
+            throw new ArgumentException("Offline result exceeds 1 MiB; reduce the selection or page size." + hint);
+        }
         return result;
     }
 

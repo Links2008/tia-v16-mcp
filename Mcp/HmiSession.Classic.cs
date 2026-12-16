@@ -9,10 +9,10 @@ namespace SiemensMCPServer.Mcp
     {
         public object ReadClassicXml(string hmiId, string path) { CheckProject(); return classicXmlWorkflow!.Read(hmiId, path); }
         public object PreviewClassicXml(string hmiId, string path, string fingerprint, ClassicXmlEdit[] edits)
-        { CheckProject(); return classicXmlWorkflow!.Preview(hmiId, path, fingerprint, edits); }
-        public object ApplyClassicXml(string planId, string candidateSha256) { CheckProject(); return classicXmlWorkflow!.Apply(planId, candidateSha256); }
+        { RequireWriteTarget(path); return classicXmlWorkflow!.Preview(hmiId, path, fingerprint, edits); }
+        public object ApplyClassicXml(string planId, string candidateSha256) { RequireProjectWrite(); return classicXmlWorkflow!.Apply(planId, candidateSha256); }
         public object PreviewClassicBehaviors(string hmiId, string path, string fingerprint, ClassicBehaviorChange[] changes)
-        { CheckProject(); return classicXmlWorkflow!.PreviewBehaviors(hmiId, path, fingerprint, changes); }
+        { RequireWriteTarget(path); return classicXmlWorkflow!.PreviewBehaviors(hmiId, path, fingerprint, changes); }
         public ClassicResource ReadClassicResource(string hmiId, string path)
         {
             FindClassicHmi(hmiId);
@@ -29,9 +29,10 @@ namespace SiemensMCPServer.Mcp
         }
         public void ImportClassicResource(ClassicResource before, string candidateDirectory, string expectedFingerprint)
         {
+            RequireWriteTarget(before.Path);
             using (var exclusive = portal!.ExclusiveAccess("Codex Comfort XML edit"))
             {
-                CheckProject();
+                RequireWriteTarget(before.Path);
                 var current = ReadClassicResource(before.HmiId, before.Path);
                 if (!current.Editable || current.Fingerprint != expectedFingerprint) throw new InvalidOperationException("Classic resource changed or is protected; read it again.");
                 var baseline = new ClassicXmlDocument(File.ReadAllText(Path.Combine(current.Directory, current.XmlFile), Encoding.UTF8));

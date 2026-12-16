@@ -16,12 +16,14 @@ namespace SiemensMCPServer.Extensions
         [JsonRequired] public string Name { get; set; } = "";
         [JsonRequired] public int Number { get; set; }
         public LadDeclaration[] Declarations { get; set; } = Array.Empty<LadDeclaration>();
+        public bool IncludeInspection { get; set; } = true;
         [JsonRequired] public LadV16NetworkChange[] Networks { get; set; } = Array.Empty<LadV16NetworkChange>();
     }
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed class LadV16EditInput
     {
         public LadDeclaration[] Declarations { get; set; } = Array.Empty<LadDeclaration>();
+        public bool IncludeInspection { get; set; } = true;
         [JsonRequired] public string Xml { get; set; } = "";
         [JsonRequired] public string ExpectedSha256 { get; set; } = "";
         [JsonRequired] public LadV16NetworkChange[] Networks { get; set; } = Array.Empty<LadV16NetworkChange>();

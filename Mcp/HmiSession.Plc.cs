@@ -68,6 +68,9 @@ namespace SiemensMCPServer.Mcp
             var document = TransferFiles.Xml(candidateXml);
             if (document.Root?.Name != "Document" || !document.Root.Elements().Any(e => e.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal)))
                 throw new ArgumentException("Expected native PLC SimaticML Document with SW.* resource content.");
+            SafetyGuard.RequireNotSafetyXml(document, "plc_preview_import_xml");
+            string? candidateName = document.Root.Elements().Select(e => e.Element("AttributeList")?.Element("Name")?.Value).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+            RequireWriteTarget(path, candidateName);
             string directory = Path.Combine(artifactRoot, "plc-candidates", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "payload.xml"), candidateXml, new UTF8Encoding(false));
             return PreviewPlc("import", plcId, path, fingerprint, null, "", null, directory, overwrite);
@@ -77,6 +80,8 @@ namespace SiemensMCPServer.Mcp
         private object PreviewSourceCore(string plcId, string fingerprint, string name, string language, string code, bool allowBlockReplacement, SourcePlacement? placement)
         {
             FindPlcReference(plcId);
+            SafetyGuard.RequireNotSafetySource(code, "plc_preview_generate_source");
+            RequireWriteTarget(placement?.TargetGroup ?? "", placement?.Name ?? name, explicitGroup: placement?.TargetGroup);
             var requested = new PlcSourceInput { Name = name, Language = language, Code = code, AllowBlockReplacement = allowBlockReplacement };
             requested.Validate();
             var reply = features.Execute("plc", "prepare_source", new { arguments = new { name, language, code, allowBlockReplacement } });
@@ -95,6 +100,8 @@ namespace SiemensMCPServer.Mcp
             var reference = FindPlcReference(plan.Before.TargetId); RequireOfflineIfPlc(reference.Id);
             if (plan.Before.Path != "") throw new ArgumentException("Source generation requires the PLC root fingerprint.");
             var source = PlcSourceFiles.Read(directory);
+            SafetyGuard.RequireNotSafetySource(source.Code, "plc_generate_source");
+            RequireWriteTarget(plan.Placement?.TargetGroup ?? "", plan.Placement?.Name ?? source.Name, explicitGroup: plan.Placement?.TargetGroup);
             var software = (PlcSoftware)reference.Software;
             if (plan.Placement != null) return ValidatePlacement(plan,software,source);
             if (software.ExternalSourceGroup.ExternalSources.Find(source.Name) != null) throw new InvalidOperationException("An external source with this name already exists; choose a new name.");
@@ -110,6 +117,7 @@ namespace SiemensMCPServer.Mcp
             var native = software.ExternalSourceGroup.ExternalSources.CreateFromFile(source.Name, Path.Combine(directory, source.FileName));
             var generated = native.GenerateBlocksFromSource(GenerateBlockOption.None);
             if (generated == null || generated.Count == 0) throw new InvalidOperationException("Source generation produced no objects; transaction not committed.");
+            foreach (var g in generated) SafetyGuard.RequireNotSafety(g, "plc_generate_source");
             if (plan.SourceBlock != null && (generated.Count != 1 || !(generated.First() is FC fc) || fc.Name != plan.SourceBlock))
                 throw new InvalidOperationException("Unexpected generated objects. Transaction not committed.");
             return new { sourceName = native.Name, generated = generated.Select(g => new { nativeType = g.GetType().FullName,
@@ -122,10 +130,11 @@ namespace SiemensMCPServer.Mcp
         }
         public object CompilePlc(string plcId)
         {
+            RequireProjectWrite();
             var reference = FindPlcReference(plcId);
             using (var exclusive = portal!.ExclusiveAccess("Codex offline PLC compile"))
             {
-                CheckProject(); RequireOfflineIfPlc(plcId);
+                RequireProjectWrite(); RequireOfflineIfPlc(plcId);
                 return CompileSoftware(plcId, reference.Software);
             }
         }

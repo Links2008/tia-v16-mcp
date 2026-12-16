@@ -26,7 +26,7 @@ internal static class Program
             builder.Services.AddMcpServer(options => {
                 options.ServerInfo = new ModelContextProtocol.Protocol.Implementation { Name = "siemens-mcp-server-offline", Version = AppRelease.DisplayVersion };
                 options.ServerInstructions = "V16 offline profile. Discover siemens_offline_catalog, then describe the operation. siemens_offline_analyze.input is one JSON string encoding the described object. V16 LAD/HMI generation transforms caller-supplied native templates into candidates only. SCL source inspection is not syntax checking. No file access, native TIA, attachment, workers, service or controller. Never report native compilation or runtime acceptance from offline results.";
-            }).WithStreamServerTransport(new BoundedInputStream(Console.OpenStandardInput()), Console.OpenStandardOutput()).WithTools<OfflineTools>();
+            }).WithStreamServerTransport(new BoundedInputStream(Console.OpenStandardInput(65536)), Console.OpenStandardOutput(65536)).WithTools<OfflineTools>();
             using var host = builder.Build();
             // Bound drain even if a pure analysis fails to observe cancellation.
             host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.Register(() =>

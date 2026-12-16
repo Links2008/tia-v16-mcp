@@ -35,6 +35,7 @@
     <Compile Include="../Mcp/UnifiedTextListDocument.cs" Link="Features/UnifiedTextListDocument.cs"/>
     <Compile Include="../Mcp/UnifiedObjectState.cs" Link="Features/UnifiedObjectState.cs"/>
     <Compile Include="../Mcp/PlcSourceFiles.cs" Link="Features/PlcSourceFiles.cs"/>
+    <Compile Include="../Mcp/SafetyGuard.cs" Link="Features/SafetyGuard.cs"/>
     <Compile Include="../Mcp/PlcInspection.cs" Link="Features/PlcInspection.cs"/>
     <Compile Include="../Mcp/LibraryInspection.cs" Link="Features/LibraryInspection.cs"/>
     <Compile Include="../Mcp/LibraryCatalogReader.cs" Link="Features/LibraryCatalogReader.cs"/>

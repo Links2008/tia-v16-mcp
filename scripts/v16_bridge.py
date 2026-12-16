@@ -203,12 +203,18 @@ def dispatch(sock, args):
                     if rid is not None:
                         send({"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"Blocked by V16 bridge policy."}})
                     continue
+                frame = encode(packet)
+                # 离线宿主单帧硬上限为 8 MiB，在桥接层拦截避免冲断底层子进程 stdio 管道。
+                if not native and len(frame) > 8 * 1024 * 1024:
+                    if rid is not None:
+                        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32600, "message": "Frame exceeds offline 8 MiB limit."}})
+                    continue
                 if rid is not None:
                     with lock:
                         if len(pending) >= 32 or rid in pending:
                             raise ValueError("Too many requests or duplicate request ID.")
                         pending[rid] = packet["method"]
-                child.stdin.write(encode(packet))
+                child.stdin.write(frame)
                 child.stdin.flush()
     finally:
         try:
@@ -230,6 +236,7 @@ def serve(args):
     context.load_cert_chain(str(args.cert), str(args.key))
     secret = token(args.token)
     with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((args.bind, args.port))
         listener.listen(2)
         print("ready", listener.getsockname()[1], file=sys.stderr, flush=True)
@@ -238,16 +245,20 @@ def serve(args):
             with stream:
                 if peer[0] != args.peer:
                     continue
+                authenticated = False
                 try:
                     stream.settimeout(25)
                     with context.wrap_socket(stream, server_side=True) as secure:
                         authenticate(secure, secret, server=True)
+                        authenticated = True
                         secure.settimeout(args.idle)
                         dispatch(secure, args)
-                    if args.once:
-                        return
                 except (ValueError, TypeError, KeyError, AttributeError, OSError, RecursionError):
                     print("Session rejected or disconnected.", file=sys.stderr, flush=True)
+                finally:
+                    # 只要会话已完成认证，即便对端通过 RST 强制断开（如 QEMU 关机），--once 也应干净退出。
+                    if authenticated and args.once:
+                        return
 
 
 def connect(args):

@@ -19,9 +19,13 @@ $flags = @('-c','Release','-r','win-x64','-p:RestoreLockedMode=true','-p:LangVer
 & $dotnetCommand publish (Join-Path $repoRoot 'Mcp\SiemensMCPServer.Mcp.csproj') @flags -p:StageFeatureExtensions=false -p:TiaPortalVersion=V16 -p:TiaPortalInstallVersion=V16 ('-p:TiaPublicApiDir=' + $diagnosis.publicApiDirectory) -o $serverRoot
 if ($LASTEXITCODE -ne 0) { throw 'V16 MCP 构建失败。' }
 $workerRoot = Join-Path $repoRoot ('artifacts\v16-worker-' + [Guid]::NewGuid().ToString('N'))
-& $dotnetCommand publish (Join-Path $repoRoot 'Extensions\SiemensMCPServer.ExtensionWorker.csproj') @flags -o $workerRoot
-if ($LASTEXITCODE -ne 0) { throw '扩展模块构建失败。' }
-& (Join-Path $PSScriptRoot 'Build-Extensions.ps1') -Destination (Join-Path $serverRoot 'extensions') -WorkerDirectory $workerRoot -Modules @('comfort', 'plc', 'project') -ShareHostPayload
+try {
+    & $dotnetCommand publish (Join-Path $repoRoot 'Extensions\SiemensMCPServer.ExtensionWorker.csproj') @flags -o $workerRoot
+    if ($LASTEXITCODE -ne 0) { throw '扩展模块构建失败。' }
+    & (Join-Path $PSScriptRoot 'Build-Extensions.ps1') -Destination (Join-Path $serverRoot 'extensions') -WorkerDirectory $workerRoot -Modules @('comfort', 'plc', 'project') -ShareHostPayload
+} finally {
+    if (Test-Path -LiteralPath $workerRoot) { Remove-Item -LiteralPath $workerRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}
 & $pythonCommand (Join-Path $repoRoot 'scripts\build_native_guidance.py') --repo $repoRoot --destination (Join-Path $serverRoot 'native-guidance')
 if ($LASTEXITCODE -ne 0) { throw '原生使用指引打包失败。' }
 if (Get-ChildItem -LiteralPath $serverRoot -Recurse -File -Filter 'Siemens.Engineering*') { throw '分发包不得包含 Siemens 程序集。' }

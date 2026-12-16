@@ -9,8 +9,48 @@ namespace SiemensMCPServer.Extensions
 {
     internal sealed partial class LadV16Document
     {
-        private static readonly string[] AdditionalParts = { "PContact","NContact","Eq","Ne","Gt","Ge","Lt","Le",
-            "Move","Add","Sub","Mul","Div","Sr","Rs","SR","RS" };
+        // 覆盖工业实测高频标准指令（含 FBD 逻辑门、字符串/类型转换、数学及时间/系统诊断）；高级端口仍由 V16 编译核验。
+        private static readonly string[] AdditionalParts = {
+            "A", "X", "Not", "PContact", "NContact", "PBox", "NBox", "ReturnValue",
+            "Eq", "Ne", "Gt", "Ge", "Lt", "Le",
+            "Move", "S_Move", "Convert", "Add", "Sub", "Mul", "Div",
+            "Sr", "Rs", "SR", "RS",
+            "Min", "Max", "Limit", "Sel", "Mux",
+            "Exp", "Sqr", "Sqrt", "Sin", "Cos", "Tan", "Abs", "Neg",
+            "T_CONV", "T_DIFF", "T_ADD", "T_SUB", "RD_LOC_T", "RD_SINFO", "RT_INFO", "TIME_TCK"
+        };
+        private static readonly string[] ScalarDataTypes = {
+            "Bool", "Byte", "Word", "DWord", "LWord",
+            "SInt", "USInt", "Int", "UInt", "DInt", "UDInt", "LInt", "ULInt",
+            "Real", "LReal", "Time", "LTime", "Date", "Time_Of_Day", "Date_And_Time", "DTL", "LDT",
+            "Char", "WChar", "String", "WString", "Variant"
+        };
+        private static readonly Regex SizedStringType = new Regex(@"\A(W?String)\[([1-9][0-9]{0,4})\]\z", RegexOptions.CultureInvariant);
+        private static readonly Regex QuotedUdtType = new Regex(@"\A""[\p{L}\p{Nd}_][\p{L}\p{Nd}_\-. ]{0,127}""\z", RegexOptions.CultureInvariant);
+        private static readonly Regex OneDimArrayType = new Regex(@"\AArray\[(-?[0-9]{1,6})\.\.(-?[0-9]{1,6})\]\s+of\s+(.+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static bool IsScalarOrStringOrUdt(string? dataType)
+        {
+            if (string.IsNullOrWhiteSpace(dataType) || dataType.Length > 256 || dataType.Any(char.IsControl)) return false;
+            if (ScalarDataTypes.Contains(dataType, StringComparer.Ordinal)) return true;
+            var str = SizedStringType.Match(dataType);
+            if (str.Success)
+            {
+                int len = int.Parse(str.Groups[2].Value, CultureInfo.InvariantCulture);
+                return str.Groups[1].Value == "String" ? len <= 254 : len <= 16382;
+            }
+            return QuotedUdtType.IsMatch(dataType);
+        }
+        private static bool IsSupportedDeclarationType(string? dataType)
+        {
+            if (IsScalarOrStringOrUdt(dataType)) return true;
+            if (string.IsNullOrWhiteSpace(dataType) || dataType.Length > 256) return false;
+            var arr = OneDimArrayType.Match(dataType);
+            if (!arr.Success) return false;
+            if (!int.TryParse(arr.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int lo) ||
+                !int.TryParse(arr.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int hi) ||
+                lo > hi || (long)hi - lo > 65535) return false;
+            return IsScalarOrStringOrUdt(arr.Groups[3].Value.Trim());
+        }
         private static readonly XNamespace InterfaceNs = "http://www.siemens.com/automation/Openness/SW/Interface/v4";
         private IEnumerable<XElement> Sections() => block.Elements("AttributeList").Elements("Interface")
             .Elements(InterfaceNs+"Sections").Elements(InterfaceNs+"Section");
@@ -32,8 +72,8 @@ namespace SiemensMCPServer.Extensions
                     ?? throw new ArgumentException("Select an existing V16 interface section.");
                 var member = Sections().Elements(InterfaceNs+"Member").SingleOrDefault(m =>
                     string.Equals((string?)m.Attribute("Name"),edit.Name,StringComparison.OrdinalIgnoreCase));
-                if (edit.Action != "remove" && !new[]{"Bool","Byte","Word","DWord","Int","DInt","SInt","UInt","UDInt","USInt","Real","LReal","Time","Char"}.Contains(edit.DataType))
-                    throw new NotSupportedException("Use an elementary data type.");
+                if (edit.Action != "remove" && !IsSupportedDeclarationType(edit.DataType))
+                    throw new NotSupportedException("Use a supported scalar, String[n], quoted UDT, or bounded 1D Array data type.");
                 if (edit.Action=="add")
                 {
                     if (member != null || edit.ExpectedDataType != "") throw new InvalidOperationException("New member already exists or has an old type.");

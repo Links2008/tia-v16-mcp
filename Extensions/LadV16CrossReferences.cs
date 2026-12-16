@@ -54,15 +54,36 @@ namespace SiemensMCPServer.Extensions
                 .Select(i=>"["+(i.Descendants().FirstOrDefault(v=>v.Name.LocalName=="ConstantValue")?.Value ?? "*")+"]"))) ?? Array.Empty<string>());
         private static string LadAccess(string instruction,string pin)
         {
-            if(pin=="operand" && new[]{"Contact","PContact","NContact"}.Contains(instruction)) return "read";
+            if(pin=="en") return "read";
+            if(pin=="eno") return "write";
+            if(pin=="operand" && new[]{"Contact","PContact","NContact","ReturnValue"}.Contains(instruction)) return "read";
             if(pin=="operand" && new[]{"Coil","SCoil","RCoil"}.Contains(instruction)) return "write";
-            if(pin=="bit" && (instruction=="PContact" || instruction=="NContact")) return "readWrite";
+            if(pin=="in" && new[]{"Contact","Coil","SCoil","RCoil","PContact","NContact"}.Contains(instruction)) return "read";
+            if(pin=="out" && new[]{"Contact","Coil","SCoil","RCoil","PContact","NContact"}.Contains(instruction)) return "write";
+            if(pin=="bit" && (instruction=="PContact" || instruction=="NContact" || instruction=="PBox" || instruction=="NBox")) return "readWrite";
             if(pin=="operand" && new[]{"Sr","Rs","SR","RS"}.Contains(instruction)) return "readWrite";
-            if(!new[]{"Move","Add","Mul","Div","Sub","Gt","Ge","Lt","Le","Eq","Ne","R_TRIG","F_TRIG","Sr","Rs","SR","RS"}.Contains(instruction)) return "unknown";
-            if(pin=="Q" || pin=="q" || pin.StartsWith("out",StringComparison.Ordinal)) return "write";
-            if(pin=="CLK" || pin=="r1" || pin=="s1" || pin.StartsWith("in",StringComparison.Ordinal)) return "read";
+            if(new[]{"TON","TOF","TP","TONR"}.Contains(instruction))
+                return pin=="IN" || pin=="PT" || pin=="R" ? "read" : pin=="Q" || pin=="ET" ? "write" : "unknown";
+            if(new[]{"CTU","CTD","CTUD"}.Contains(instruction))
+                return pin=="CU" || pin=="CD" || pin=="R" || pin=="LD" || pin=="PV" ? "read" : pin=="Q" || pin=="QU" || pin=="QD" || pin=="CV" ? "write" : "unknown";
+            if(new[]{"A","O","X","Not","PBox","NBox"}.Contains(instruction))
+                return pin=="out" ? "write" : pin=="in" || pin.StartsWith("in",StringComparison.Ordinal) ? "read" : "unknown";
+            if(new[]{"RD_LOC_T","RD_SINFO","RT_INFO","TIME_TCK"}.Contains(instruction))
+                return pin=="MODE" || pin=="OB" ? "read" : pin=="OUT" || pin=="TOP_SI" || pin=="START_UP_SI" || pin=="INFO" || pin=="RET_VAL" || pin=="Ret_Val" || pin=="out" ? "write" : "unknown";
+            if(!new[]{"Move","S_Move","Convert","Add","Mul","Div","Sub","Gt","Ge","Lt","Le","Eq","Ne","R_TRIG","F_TRIG","Sr","Rs","SR","RS",
+                "T_CONV","T_DIFF","T_ADD","T_SUB","Exp","Sqr","Sqrt","Sin","Cos","Tan","Abs","Neg","Min","Max","Limit","Sel","Mux"}.Contains(instruction)) return "unknown";
+            if(pin=="Q" || pin=="q" || pin=="OUT" || pin=="RET_VAL" || pin=="Ret_Val" || pin.StartsWith("out",StringComparison.Ordinal)) return "write";
+            if(pin=="CLK" || pin=="r" || pin=="s" || pin=="r1" || pin=="s1" || pin=="IN" || pin.StartsWith("IN",StringComparison.Ordinal) || pin.StartsWith("in",StringComparison.Ordinal) || pin=="G" || pin=="K" || pin=="MN" || pin=="MX") return "read";
             return "unknown";
         }
+        private static string CallSectionAccess(string section) => section switch
+        {
+            "Input" => "read",
+            "Output" => "write",
+            "Return" => "write",
+            "InOut" => "readWrite",
+            _ => "unknown"
+        };
 
         public static JsonElement Run(JsonElement args)
         {
@@ -127,24 +148,52 @@ namespace SiemensMCPServer.Extensions
                 }
                 if(!obj.Name.LocalName.StartsWith("SW.Blocks.",StringComparison.Ordinal) && obj.Name.LocalName!="SW.Types.PlcStruct")
                 {gaps.Add(r.Path+":unsupported");continue;}
-                bool db=obj.Name.LocalName=="SW.Blocks.GlobalDB";
+                bool globalDb=obj.Name.LocalName=="SW.Blocks.GlobalDB";
+                bool instDb=obj.Name.LocalName=="SW.Blocks.InstanceDB";
+                bool db=globalDb || instDb;
                 bool udt=obj.Name.LocalName=="SW.Types.PlcStruct";
+                string blockLang=a?.Element("ProgrammingLanguage")?.Value ?? "LAD";
                 Plc(block,"declaration","Interface",udt?"type":"block");
-                foreach(var member in a?.Elements("Interface").Descendants().Where(x=>x.Name.LocalName=="Member") ?? Array.Empty<XElement>())
+                // 遍历接口成员：代码块（FB/FC/OB）和背景 DB 跳过嵌套多重背景 <Sections> 拷贝，防止单个大型 FB 撑爆行数上限；
+                // GlobalDB 与 UDT 仅保留 <Section Name="None"> 的用户字段以维持深层成员 HMI 绑定。
+                void VisitMembers(XElement container, string parentKey, bool inMember)
                 {
-                    string key=string.Join(".",member.AncestorsAndSelf().Reverse().Where(x=>x.Name.LocalName=="Member").Select(x=>Attr(x,"Name")));
-                    string type=Attr(member,"Datatype");
-                    string qualified=(db || udt ? block+"." : "")+key;
-                    Plc(qualified,"declaration","Interface",db?"GlobalVariable":udt?"typeMember":"LocalVariable",detail:type);
-                    if(db) declarations.Add((r.DeviceId,qualified,""));
-                    if(type.StartsWith("\"",StringComparison.Ordinal) && type.EndsWith("\"",StringComparison.Ordinal))
-                        Plc(type.Trim('"'),"typeUse","Interface","type",detail:qualified);
+                    foreach(var child in container.Elements())
+                    {
+                        string local=child.Name.LocalName;
+                        if(local=="Sections")
+                        {
+                            if(inMember && !(globalDb || udt)) continue;
+                            VisitMembers(child, parentKey, inMember);
+                        }
+                        else if(local=="Section")
+                        {
+                            if(inMember && Attr(child,"Name")!="None") continue;
+                            VisitMembers(child, parentKey, inMember);
+                        }
+                        else if(local=="Member")
+                        {
+                            string memberName=Attr(child,"Name");
+                            string key=parentKey.Length==0 ? memberName : parentKey+"."+memberName;
+                            string type=Attr(child,"Datatype");
+                            string qualified=(db || udt ? block+"." : "")+key;
+                            Plc(qualified,"declaration","Interface",db?"GlobalVariable":udt?"typeMember":"LocalVariable",detail:type);
+                            if(globalDb) declarations.Add((r.DeviceId,qualified,""));
+                            if(type.StartsWith("\"",StringComparison.Ordinal) && type.EndsWith("\"",StringComparison.Ordinal))
+                                Plc(type.Trim('"'),"typeUse","Interface","type",detail:qualified);
+                            // 带 Version 属性的系统功能块实例（如 TON_TIME/Program_Alarm）不再展开其内部成员。
+                            if(child.Attribute("Version")==null) VisitMembers(child, key, true);
+                        }
+                    }
                 }
+                foreach(var iface in a?.Elements("Interface") ?? Array.Empty<XElement>()) VisitMembers(iface, "", false);
                 var units=obj.Elements("ObjectList").Elements("SW.Blocks.CompileUnit").ToArray();
                 if(units.Length==0 && !db && !udt) gaps.Add(r.Path+":no-code");
                 foreach(var unit in units)
                 {
                     string id=Attr(unit,"ID");
+                    string unitLang=unit.Element("AttributeList")?.Element("ProgrammingLanguage")?.Value ?? blockLang;
+                    string flgLang=unitLang=="FBD" ? "FBD" : "LAD";
                     var n=unit.Element("AttributeList")?.Element("NetworkSource")?.Elements().SingleOrDefault();
                     if(n==null) continue;
                     XNamespace ns=n.Name.Namespace;
@@ -162,13 +211,27 @@ namespace SiemensMCPServer.Extensions
                                 foreach(var pin in wire.Elements(ns+"NameCon"))
                                 {
                                     if(!parts.TryGetValue(Attr(pin,"UId"),out var inst)){gaps.Add(r.Path+":dangling");continue;}
-                                    string op=Attr(inst,"Name"),port=Attr(pin,"Name");
-                                    Plc(Symbol(sym),LadAccess(op,port),"LAD",Attr(part,"Scope"),id,uid,op+"."+port);
+                                    string port=Attr(pin,"Name");
+                                    string op, access;
+                                    if(inst.Name==ns+"Call")
+                                    {
+                                        var callInfo=inst.Element(ns+"CallInfo");
+                                        op=Attr(callInfo,"Name");
+                                        if(op.Length==0) op=Attr(callInfo,"BlockType");
+                                        var param=callInfo?.Elements(ns+"Parameter").FirstOrDefault(p=>Attr(p,"Name")==port);
+                                        access=param!=null ? CallSectionAccess(Attr(param,"Section")) : port=="en" ? "read" : port=="eno" ? "write" : "unknown";
+                                    }
+                                    else
+                                    {
+                                        op=Attr(inst,"Name");
+                                        access=LadAccess(op,port);
+                                    }
+                                    Plc(Symbol(sym),access,flgLang,Attr(part,"Scope"),id,uid,op+"."+port);
                                 }
                             }
                         }
                         foreach(var call in n.Descendants(ns+"CallInfo"))
-                            Plc(Attr(call,"Name"),"call","LAD","block",id,Attr(call.Parent,"UId"));
+                            Plc(Attr(call,"Name"),"call",flgLang,"block",id,Attr(call.Parent,"UId"));
                     }
                     else if(n.Name.LocalName=="StructuredText" && ns.NamespaceName.EndsWith("/StructuredText/v3",StringComparison.Ordinal))
                     {
@@ -177,13 +240,31 @@ namespace SiemensMCPServer.Extensions
                             string scope=Attr(acc,"Scope"),uid=Attr(acc,"UId");
                             if(scope=="Call"){
                                 var ci=acc.Element(ns+"CallInfo");
-                                Plc(Symbol(ci?.Element(ns+"Instance")),"call","SCL","block",id,uid);continue;
+                                if(ci!=null)
+                                {
+                                    string callName=Attr(ci,"Name");
+                                    string instSym=Symbol(ci.Element(ns+"Instance"));
+                                    if(callName.Length!=0) Plc(callName,"call","SCL","block",id,uid,detail:instSym);
+                                    if(instSym.Length!=0 && !Names.Equals(instSym,callName)) Plc(instSym,"call","SCL","instance",id,uid,detail:callName);
+                                    if(callName.Length==0 && instSym.Length==0) gaps.Add(r.Path+":unresolved");
+                                }
+                                else if(acc.Element(ns+"Instruction") is XElement instr)
+                                {
+                                    string instrName=Attr(instr,"Name");
+                                    if(instrName.Length!=0) Plc(instrName,"call","SCL","instruction",id,uid);
+                                    // 匿名内置指令包装（如成员定时器调用）不视为未解析符号，其内部参数会由外层遍历处理。
+                                }
+                                else gaps.Add(r.Path+":unresolved");
+                                continue;
                             }
                             if(acc.Element(ns+"Symbol") is not XElement symbol) continue;
                             bool Significant(XElement x) => x.Name.LocalName!="Blank" && x.Name.LocalName!="NewLine" && x.Name.LocalName!="Comment";
                             string next=Attr(acc.ElementsAfterSelf().FirstOrDefault(Significant),"Text");
                             string prev=Attr(acc.ElementsBeforeSelf().LastOrDefault(Significant),"Text");
-                            Plc(Symbol(symbol),next==":=" || prev=="=>" ? "write" : "read","SCL",scope,id,uid);
+                            string paramSection=acc.Parent?.Name==ns+"Parameter" ? Attr(acc.Parent,"Section") : "";
+                            string access=paramSection=="InOut" ? "readWrite"
+                                : paramSection=="Output" || next==":=" || prev=="=>" ? "write" : "read";
+                            Plc(Symbol(symbol),access,"SCL",scope,id,uid);
                         }
                     }
                     else gaps.Add(r.Path+":unsupported-network");

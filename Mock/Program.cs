@@ -38,7 +38,7 @@ namespace SiemensMCPServer.Mock
                         if (tool.Description == null || !tool.Description.StartsWith(prefix, StringComparison.Ordinal)) tool.Description = prefix + tool.Description;
                     }
                     return result;
-                })).WithStreamServerTransport(new BoundedInputStream(Console.OpenStandardInput()), Console.OpenStandardOutput()).WithTools<McpTools>();
+                })).WithStreamServerTransport(new BoundedInputStream(Console.OpenStandardInput(65536)), Console.OpenStandardOutput(65536)).WithTools<McpTools>();
                 using var host = builder.Build();
                 await host.RunAsync().ConfigureAwait(false);
                 return 0;

@@ -94,5 +94,6 @@
     <Compile Include="../Mcp/DirectoryTransferNative.cs" Link="DirectoryTransferNative.cs" />
     <Compile Include="../Mcp/PlcPolicy.cs" Link="PlcPolicy.cs" />
     <Compile Include="../Mcp/PlcSourceFiles.cs" Link="PlcSourceFiles.cs" />
+    <Compile Include="../Mcp/SafetyGuard.cs" Link="SafetyGuard.cs" />
   </ItemGroup>
 </Project>

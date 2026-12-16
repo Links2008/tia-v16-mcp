@@ -41,7 +41,10 @@ namespace SiemensMCPServer.Mcp
                 {
                     string name = block.Name;
                     string key = prefix + Uri.EscapeDataString(name);
-                    bool locked = block.IsKnowHowProtected;
+                    bool isSafety = SafetyGuard.IsSafetyObject(block, out _);
+                    bool locked = block.IsKnowHowProtected || isSafety;
+                    if (isSafety && string.Equals(name, scope.Name, StringComparison.OrdinalIgnoreCase))
+                        SafetyGuard.RequireNotSafety(block, "plc_generate_source");
                     if (scope.CheckBlock(name, locked, depth != 0))
                     {
                         if (target != null) throw new InvalidOperationException("Multiple matching blocks.");

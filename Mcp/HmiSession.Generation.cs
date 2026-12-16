@@ -35,7 +35,7 @@ namespace SiemensMCPServer.Mcp
                 spec.Resources.Any(r => r == null || string.IsNullOrWhiteSpace(r.TemplatePath) || r.TemplatePath.Length > 4096))
                 throw new ArgumentException("需要 1..50 个明确的同一目标 HMI 模板路径。");
 
-            CheckProject();
+            RequireProjectWrite();
             using (portal!.ExclusiveAccess("Preview classic WinCC screen generation"))
             {
                 var target = FindClassicHmi(hmiId);
