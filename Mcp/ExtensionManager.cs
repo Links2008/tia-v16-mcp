@@ -146,6 +146,7 @@ namespace SiemensMCPServer.Mcp
         private IDisposable? payload;
         private static readonly List<IDisposable> uncertainPayloads = new List<IDisposable>();
         private readonly StringBuilder errors = new StringBuilder();
+        private readonly object callSync = new object();
         public ExtensionHello Hello { get; private set; } = null!;
         public int ProcessId { get; private set; }
         public bool Healthy => !faulted && !stopped;
@@ -170,7 +171,7 @@ namespace SiemensMCPServer.Mcp
                 // send any work until its exact process identity is durable.
                 ResourceOwnership.Current.BindStartedWorker(resourceId, process);
                 bound = true;
-                input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false, true)) { AutoFlush = true };
+                input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false, true), 65536) { AutoFlush = true };
                 // Drain stderr continuously with bounded retained diagnostics.
                 stderrTask = Task.Run(() => {
                     try { int c; while ((c = process.StandardError.Read()) >= 0) lock (errors) { if (errors.Length >= 4096) errors.Remove(0, 2048); errors.Append((char)c); } }
@@ -187,32 +188,35 @@ namespace SiemensMCPServer.Mcp
         }
         public JsonElement Call(string operation, object input)
         {
-            if (faulted) throw new InvalidOperationException("Extension worker failed. Reload it before proceeding.");
-            long id = ++nextId;
-            string packet = ExtensionWire.Serialize(new ExtensionRequest { Id = id, Operation = operation, Input = ExtensionWire.Json(input) });
-            ExtensionResponse response;
-            try
+            lock (callSync)
             {
-                var io = Task.Run(() => {
-                    this.input!.WriteLine(packet); this.input.Flush();
-                    string line = ExtensionWire.ReadLine(process.StandardOutput) ?? throw new IOException("Extension worker ended.");
-                    return JsonSerializer.Deserialize<ExtensionResponse>(line, ExtensionWire.Options) ?? throw new IOException("Missing extension response.");
-                });
-                io.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-                if (!io.Wait(timeoutMs)) throw new TimeoutException("Extension worker exceeded its response deadline.");
-                response = io.GetAwaiter().GetResult();
-                if (response.Id != id) throw new InvalidDataException("Extension response ID mismatch.");
+                if (faulted) throw new InvalidOperationException("Extension worker failed. Reload it before proceeding.");
+                long id = ++nextId;
+                string packet = ExtensionWire.Serialize(new ExtensionRequest { Id = id, Operation = operation, Input = ExtensionWire.Json(input) });
+                ExtensionResponse response;
+                try
+                {
+                    var io = Task.Run(() => {
+                        this.input!.WriteLine(packet); this.input.Flush();
+                        string line = ExtensionWire.ReadLine(process.StandardOutput) ?? throw new IOException("Extension worker ended.");
+                        return JsonSerializer.Deserialize<ExtensionResponse>(line, ExtensionWire.Options) ?? throw new IOException("Missing extension response.");
+                    });
+                    io.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                    if (!io.Wait(timeoutMs)) throw new TimeoutException("Extension worker exceeded its response deadline.");
+                    response = io.GetAwaiter().GetResult();
+                    if (response.Id != id) throw new InvalidDataException("Extension response ID mismatch.");
+                }
+                catch (Exception ex)
+                {
+                    faulted = true; Stop(true);
+                    string stderr; lock (errors) stderr = errors.ToString();
+                    // Tool error conversion unwraps inner exceptions. Keep bounded worker
+                    // diagnostics in the exception that reaches the client.
+                    throw new InvalidOperationException("Extension worker failed; no TIA operation was dispatched by the worker. " + ex.GetBaseException().Message + " " + stderr);
+                }
+                if (response.Error != null) throw new InvalidOperationException("Extension rejected the request: " + response.Error);
+                return response.Result.Clone();
             }
-            catch (Exception ex)
-            {
-                faulted = true; Stop(true);
-                string stderr; lock (errors) stderr = errors.ToString();
-                // Tool error conversion unwraps inner exceptions. Keep bounded worker
-                // diagnostics in the exception that reaches the client.
-                throw new InvalidOperationException("Extension worker failed; no TIA operation was dispatched by the worker. " + ex.GetBaseException().Message + " " + stderr);
-            }
-            if (response.Error != null) throw new InvalidOperationException("Extension rejected the request: " + response.Error);
-            return response.Result.Clone();
         }
         public void Dispose()
             => Stop(false);
@@ -375,7 +379,10 @@ namespace SiemensMCPServer.Mcp
             var loaded = Get(module);
             var descriptor = loaded.Worker.Hello.Operations.SingleOrDefault(o => o.Name == operation) ?? throw new ArgumentException("Unknown extension operation.");
             if (descriptor.Route != "local" || descriptor.Preview) throw new InvalidOperationException("Operation is no longer a local read; inspect its current schema before retrying.");
-            var data = loaded.Local.Call(operation, input);
+            // 会话型增量索引操作固定亲和到模块唯一主 Worker，确保多 Worker 池下跨调用命中同一内存索引。
+            var data = module == "plc" && operation == "xref_session_v16"
+                ? loaded.Worker.Call(operation, input)
+                : loaded.Local.Call(operation, input);
             return (object)new { extension = Identity(module), data };
         });
         public ExtensionOperation Operation(string module, string name) => Read(() => Get(module).Worker.Hello.Operations.SingleOrDefault(o => o.Name == name) ?? throw new ArgumentException("Unknown extension operation."));

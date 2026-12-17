@@ -181,17 +181,20 @@ public sealed class SafeguardTests
         Assert.Throws<InvalidOperationException>(() => settings.RequireProjectWrite(prodProject));
         settings.RequireProjectWrite(copyProject);
 
-        // 分组白名单校验
-        settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:MotorCtrl", "MotorCtrl");
-        settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Area1/Groups/n:Draft/Groups/n:Sub/Blocks/n:ValveFB", "ValveFB");
+        // 分组白名单校验（同时验证真实 Openness p: 前缀路径与普通路径）
+        settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Sandbox/p:Blocks/n:MotorCtrl", "MotorCtrl");
+        settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Sandbox/p:Blocks");
+        settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Area1/p:Groups/n:Draft/p:Groups/n:Sub/p:Blocks/n:ValveFB", "ValveFB");
         settings.RequireWriteTarget(copyProject, "", "DemoFC", explicitGroup: "Sandbox");
         Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "DemoFC"));
-        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Production/Blocks/n:MotorCtrl", "MotorCtrl"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Blocks"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Production/p:Blocks/n:MotorCtrl", "MotorCtrl"));
         Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "DemoFC", explicitGroup: "Sandbox2"));
 
-        // 受保护对象正则黑名单校验
-        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:Interlock_Main", "Interlock_Main"));
-        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "BlockGroup/Groups/n:Sandbox/Blocks/n:EmergencyStop_FB", "EmergencyStop_FB"));
+        // 受保护对象正则黑名单校验（含仅传 Openness 路径自动提取叶节点名）
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Sandbox/p:Blocks/n:Interlock_Main"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Sandbox/p:Blocks/n:EmergencyStop_FB", "EmergencyStop_FB"));
+        Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "p:BlockGroup/p:Groups/n:Sandbox/p:Blocks/n:OB1"));
         Assert.Throws<InvalidOperationException>(() => settings.RequireWriteTarget(copyProject, "", "OB1", explicitGroup: "Sandbox"));
 
         // 非法边界配置在 Validate 时硬拒绝

@@ -232,7 +232,8 @@ namespace SiemensMCPServer
 
             if (ProtectedObjectPatterns.Length > 0)
             {
-                var candidates = new[] { targetPath, logicalFull, logicalGroup, objectName }
+                string leafName = ExtractLeafName(targetPath);
+                var candidates = new[] { targetPath, logicalFull, logicalGroup, leafName, objectName }
                     .Where(s => !string.IsNullOrWhiteSpace(s))
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .ToArray();
@@ -247,17 +248,24 @@ namespace SiemensMCPServer
                 }
             }
         }
+        private static bool IsOpennessSegment(string seg) =>
+            seg.StartsWith("p:", StringComparison.Ordinal) || seg.StartsWith("n:", StringComparison.Ordinal) ||
+            seg.StartsWith("i:", StringComparison.Ordinal) || seg.StartsWith("l:", StringComparison.Ordinal) ||
+            seg.StartsWith("s:", StringComparison.Ordinal);
+        private static string StripPropertyPrefix(string seg) =>
+            seg.StartsWith("p:", StringComparison.Ordinal) ? Uri.UnescapeDataString(seg.Substring(2)) : seg;
         private static string ExtractGroupPath(string? targetPath)
         {
             if (string.IsNullOrWhiteSpace(targetPath)) return "";
             string[] segments = targetPath!.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
-            // Openness 对象路径形如 BlockGroup/Groups/n:Sandbox/Groups/n:Area1/Blocks/n:FC1
-            if (segments.Any(s => s.StartsWith("n:", StringComparison.Ordinal) || s.StartsWith("i:", StringComparison.Ordinal)))
+            // Openness 原生对象路径形如 p:BlockGroup/p:Groups/n:Sandbox/p:Groups/n:Area1/p:Blocks/n:FC1（同时兼容无 p: 前缀形式）
+            if (segments.Any(IsOpennessSegment))
             {
                 var groups = new List<string>();
                 for (int i = 0; i < segments.Length; i++)
                 {
-                    if ((segments[i] == "Groups" || segments[i] == "Folders") && i + 1 < segments.Length && segments[i + 1].StartsWith("n:", StringComparison.Ordinal))
+                    string prop = StripPropertyPrefix(segments[i]);
+                    if ((prop == "Groups" || prop == "Folders") && i + 1 < segments.Length && segments[i + 1].StartsWith("n:", StringComparison.Ordinal))
                     {
                         groups.Add(Uri.UnescapeDataString(segments[i + 1].Substring(2)));
                         i++;
@@ -276,12 +284,20 @@ namespace SiemensMCPServer
             {
                 if (seg.StartsWith("n:", StringComparison.Ordinal))
                     named.Add(Uri.UnescapeDataString(seg.Substring(2)));
-                else if (seg != "BlockGroup" && seg != "TypeGroup" && seg != "TagTableGroup" && seg != "ExternalSourceGroup" &&
+                else if (!IsOpennessSegment(seg) &&
+                         seg != "BlockGroup" && seg != "TypeGroup" && seg != "TagTableGroup" && seg != "ExternalSourceGroup" &&
                          seg != "ScreenFolder" && seg != "TagFolder" && seg != "Groups" && seg != "Folders" &&
-                         seg != "Blocks" && seg != "Types" && seg != "TagTables" && seg != "Screens" && !seg.StartsWith("i:", StringComparison.Ordinal))
+                         seg != "Blocks" && seg != "Types" && seg != "TagTables" && seg != "Screens")
                     named.Add(seg);
             }
             return string.Join("/", named);
+        }
+        private static string ExtractLeafName(string? targetPath)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath)) return "";
+            string last = targetPath!.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+            if (last.StartsWith("n:", StringComparison.Ordinal)) return Uri.UnescapeDataString(last.Substring(2));
+            return IsOpennessSegment(last) ? "" : last;
         }
     }
 

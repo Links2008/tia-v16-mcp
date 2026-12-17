@@ -87,4 +87,180 @@ public class StaticCrossReferenceTests
         Assert.DoesNotContain(items, r => r.GetProperty("symbol").GetString() == "Delay.IN" || r.GetProperty("symbol").GetString() == "Child.InternalSecret");
         Assert.Contains(items, r => r.GetProperty("symbol").GetString() == "PlantDB.Motor.Speed" && r.GetProperty("access").GetString() == "declaration");
     }
+
+    private static System.Text.Json.JsonElement Session(object payload) =>
+        OfflineOperations.Execute("xref_session_v16", ExtensionWire.Json(payload));
+
+    [Fact] public void ShardedSessionSupportsIncrementalIngestOrderIndependentHmiJoinAndDeduplication()
+    {
+        var created = Session(new
+        {
+            action = "create",
+            mappings = new[] { new { hmiId = "panel", connection = "Line", plcId = "cpu" } },
+            skippedProtected = new[] { "Locked_FB" }
+        });
+        string sid = created.GetProperty("sessionId").GetString()!;
+
+        try
+        {
+            // 第 1 批刻意先投入 HMI 资源（此时 PLC TagTable 尚未投入）
+            var b1 = Session(new
+            {
+                action = "ingest",
+                sessionId = sid,
+                resources = new[]
+                {
+                    Item("panel", "tags.xml", HmiReferenceFixture.Table("%M10.0", "Bool", "Line", "State").Replace("V15.1", "V16")),
+                    Item("panel", "screen.xml", HmiReferenceFixture.Screen("State").Replace("<Document>", "<Document><Engineering version='V16'/>"))
+                }
+            });
+            Assert.Equal(2, b1.GetProperty("added").GetInt32());
+            Assert.Equal(2, b1.GetProperty("totalHmiResources").GetInt32());
+
+            // 第 2 批投入 PLC TagTable 与 LAD 块，触发延迟 HMI 联结
+            var b2 = Session(new
+            {
+                action = "ingest",
+                sessionId = sid,
+                resources = new[] { Item("cpu", "tags.xml", Table), Item("cpu", "lad.xml", LadV16Tests.Sample()) }
+            });
+            Assert.Equal(2, b2.GetProperty("added").GetInt32());
+            long revAfterAdd = b2.GetProperty("revision").GetInt64();
+
+            // 重复投递相同内容应 0 解析幂等跳过（unchanged）
+            var b3 = Session(new { action = "ingest", sessionId = sid, resources = new[] { Item("cpu", "tags.xml", Table) } });
+            Assert.Equal(1, b3.GetProperty("unchanged").GetInt32());
+            Assert.Equal(revAfterAdd, b3.GetProperty("revision").GetInt64());
+
+            // 跨批联合查询应精准找到 PLC 声明与 HMI 绑定
+            var q = Session(new { action = "query", sessionId = sid, symbol = "Active" });
+            var rows = q.GetProperty("page").GetProperty("items").EnumerateArray().ToArray();
+            Assert.Contains(rows, r => r.GetProperty("access").GetString() == "declaration" && r.GetProperty("plcId").GetString() == "cpu");
+            Assert.Contains(rows, r => r.GetProperty("access").GetString() == "binding" && r.GetProperty("control").GetString() == "Start" && r.GetProperty("plcId").GetString() == "cpu");
+
+            // 按 access 与 language 过滤
+            var qBind = Session(new { action = "query", sessionId = sid, symbol = "Active", access = "binding", language = "HMI" });
+            Assert.Single(qBind.GetProperty("page").GetProperty("items").EnumerateArray());
+
+            // 增量移除 PLC 标签表后，Active 的声明应立即消失
+            var rem = Session(new { action = "remove", sessionId = sid, deviceId = "cpu", path = "tags.xml" });
+            Assert.True(rem.GetProperty("removed").GetBoolean());
+            var qAfterRem = Session(new { action = "query", sessionId = sid, symbol = "Active", access = "declaration" });
+            Assert.Empty(qAfterRem.GetProperty("page").GetProperty("items").EnumerateArray());
+        }
+        finally
+        {
+            var closed = Session(new { action = "close", sessionId = sid });
+            Assert.True(closed.GetProperty("closed").GetBoolean());
+        }
+
+        // 关闭后再查询必须报错
+        Assert.Throws<InvalidOperationException>(() => Session(new { action = "query", sessionId = sid }));
+    }
+
+    [Fact] public void ShardedSessionIngestChunkReassemblesLargeXmlAndVerifiesSha256()
+    {
+        string sid = Session(new { action = "create" }).GetProperty("sessionId").GetString()!;
+        try
+        {
+            string xml = LadV16Tests.Sample();
+            string sha = SiemensMCPServer.TextListDocument.Hash(xml);
+            int p1 = xml.Length / 3;
+            int p2 = (xml.Length * 2) / 3;
+            string[] chunks = { xml.Substring(0, p1), xml.Substring(p1, p2 - p1), xml.Substring(p2) };
+
+            // 刻意乱序投递分片：2 -> 0 -> 1
+            var r2 = Session(new { action = "ingest_chunk", sessionId = sid, deviceId = "cpu", path = "BigLad.xml", chunkIndex = 2, totalChunks = 3, data = chunks[2], expectedSha256 = sha });
+            Assert.False(r2.GetProperty("completed").GetBoolean());
+            Assert.Equal(1, r2.GetProperty("receivedChunks").GetInt32());
+
+            // 重复片号拒绝
+            Assert.Throws<ArgumentException>(() => Session(new { action = "ingest_chunk", sessionId = sid, deviceId = "cpu", path = "BigLad.xml", chunkIndex = 2, totalChunks = 3, data = chunks[2] }));
+
+            var r0 = Session(new { action = "ingest_chunk", sessionId = sid, deviceId = "cpu", path = "BigLad.xml", chunkIndex = 0, totalChunks = 3, data = chunks[0] });
+            Assert.False(r0.GetProperty("completed").GetBoolean());
+
+            var r1 = Session(new { action = "ingest_chunk", sessionId = sid, deviceId = "cpu", path = "BigLad.xml", chunkIndex = 1, totalChunks = 3, data = chunks[1] });
+            Assert.True(r1.GetProperty("completed").GetBoolean());
+            Assert.Equal("added", r1.GetProperty("status").GetString());
+            Assert.Equal(sha, r1.GetProperty("sha256").GetString());
+
+            var q = Session(new { action = "query", sessionId = sid, symbol = "Motor", access = "write" });
+            Assert.Single(q.GetProperty("page").GetProperty("items").EnumerateArray());
+
+            // SHA-256 不匹配必须拦截
+            Assert.Throws<InvalidOperationException>(() => Session(new
+            {
+                action = "ingest_chunk", sessionId = sid, deviceId = "cpu", path = "BadSha.xml",
+                chunkIndex = 0, totalChunks = 1, data = xml, expectedSha256 = new string('0', 64)
+            }));
+        }
+        finally { Session(new { action = "close", sessionId = sid }); }
+    }
+
+    [Fact] public void ShardedSessionImpactTracesBfsCallersCalleesHmiBindingsAndObReach()
+    {
+        const string flg = "http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4";
+        const string st = "http://www.siemens.com/automation/Openness/SW/NetworkSource/StructuredText/v3";
+
+        // OB1 -> FB_Area -> FC_Valve（写入 Active）+ FC_Helper
+        string ob1 = Wrap($"<SW.Blocks.OB ID='0'><AttributeList><Name>OB1</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList><ObjectList><SW.Blocks.CompileUnit ID='1'><AttributeList><ProgrammingLanguage>LAD</ProgrammingLanguage><NetworkSource><FlgNet xmlns='{flg}'><Parts><Call UId='10'><CallInfo Name='FB_Area' BlockType='FB'/></Call></Parts><Wires/></FlgNet></NetworkSource></AttributeList></SW.Blocks.CompileUnit></ObjectList></SW.Blocks.OB>");
+        string fbArea = Wrap($"<SW.Blocks.FB ID='0'><AttributeList><Name>FB_Area</Name><ProgrammingLanguage>SCL</ProgrammingLanguage></AttributeList><ObjectList><SW.Blocks.CompileUnit ID='1'><AttributeList><ProgrammingLanguage>SCL</ProgrammingLanguage><NetworkSource><StructuredText xmlns='{st}'><Access Scope='Call' UId='1'><CallInfo Name='FC_Valve' BlockType='FC'/></Access><Access Scope='Call' UId='2'><CallInfo Name='FC_Helper' BlockType='FC'/></Access></StructuredText></NetworkSource></AttributeList></SW.Blocks.CompileUnit></ObjectList></SW.Blocks.FB>");
+        string fcValve = Wrap($"<SW.Blocks.FC ID='0'><AttributeList><Name>FC_Valve</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList><ObjectList><SW.Blocks.CompileUnit ID='1'><AttributeList><ProgrammingLanguage>LAD</ProgrammingLanguage><NetworkSource><FlgNet xmlns='{flg}'><Parts><Access Scope='GlobalVariable' UId='1'><Symbol><Component Name='Active'/></Symbol></Access><Part Name='Coil' UId='2'/></Parts><Wires><Wire UId='3'><IdentCon UId='1'/><NameCon UId='2' Name='operand'/></Wire></Wires></FlgNet></NetworkSource></AttributeList></SW.Blocks.CompileUnit></ObjectList></SW.Blocks.FC>");
+
+        string sid = Session(new
+        {
+            action = "create",
+            mappings = new[] { new { hmiId = "panel", connection = "Line", plcId = "cpu" } }
+        }).GetProperty("sessionId").GetString()!;
+
+        try
+        {
+            Session(new
+            {
+                action = "ingest",
+                sessionId = sid,
+                resources = new[]
+                {
+                    Item("cpu", "tags.xml", Table),
+                    Item("cpu", "OB1.xml", ob1),
+                    Item("cpu", "FB_Area.xml", fbArea),
+                    Item("cpu", "FC_Valve.xml", fcValve),
+                    Item("panel", "hmi_tags.xml", HmiReferenceFixture.Table("%M10.0", "Bool", "Line", "State").Replace("V15.1", "V16")),
+                    Item("panel", "hmi_screen.xml", HmiReferenceFixture.Screen("State").Replace("<Document>", "<Document><Engineering version='V16'/>"))
+                }
+            });
+
+            var impact = Session(new { action = "impact", sessionId = sid, symbol = "Active", maxDepth = 4 });
+            Assert.True(impact.GetProperty("reachesOb").GetBoolean());
+            Assert.Contains(impact.GetProperty("writers").EnumerateArray(), w => w.GetProperty("block").GetString() == "FC_Valve");
+            Assert.Contains(impact.GetProperty("hmiBindings").EnumerateArray(), b => b.GetProperty("control").GetString() == "Start");
+            var callers = impact.GetProperty("callers").EnumerateArray().ToArray();
+            Assert.Contains(callers, c => c.GetProperty("depth").GetInt32() == 1 && c.GetProperty("caller").GetString() == "FB_Area" && c.GetProperty("callee").GetString() == "FC_Valve");
+            Assert.Contains(callers, c => c.GetProperty("depth").GetInt32() == 2 && c.GetProperty("caller").GetString() == "OB1" && c.GetProperty("callee").GetString() == "FB_Area");
+
+            var blockImpact = Session(new { action = "impact", sessionId = sid, symbol = "FB_Area", maxDepth = 2 });
+            Assert.Contains(blockImpact.GetProperty("callees").EnumerateArray(), c => c.GetProperty("callee").GetString() == "FC_Helper");
+            Assert.Contains(blockImpact.GetProperty("callers").EnumerateArray(), c => c.GetProperty("caller").GetString() == "OB1");
+        }
+        finally { Session(new { action = "close", sessionId = sid }); }
+    }
+
+    [Fact] public void ShardedSessionSummaryReportsMultiWritersAndUnresolvedCalls()
+    {
+        const string flg = "http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4";
+        string fcAuto = Wrap($"<SW.Blocks.FC ID='0'><AttributeList><Name>FC_Auto</Name><ProgrammingLanguage>LAD</ProgrammingLanguage></AttributeList><ObjectList><SW.Blocks.CompileUnit ID='1'><AttributeList><ProgrammingLanguage>LAD</ProgrammingLanguage><NetworkSource><FlgNet xmlns='{flg}'><Parts><Access Scope='GlobalVariable' UId='1'><Symbol><Component Name='MotorCmd'/></Symbol></Access><Part Name='Coil' UId='2'/><Call UId='3'><CallInfo Name='ExternalSysFC' BlockType='FC'/></Call></Parts><Wires><Wire UId='4'><IdentCon UId='1'/><NameCon UId='2' Name='operand'/></Wire></Wires></FlgNet></NetworkSource></AttributeList></SW.Blocks.CompileUnit></ObjectList></SW.Blocks.FC>");
+        string fcManual = fcAuto.Replace("FC_Auto", "FC_Manual");
+
+        string sid = Session(new { action = "create" }).GetProperty("sessionId").GetString()!;
+        try
+        {
+            Session(new { action = "ingest", sessionId = sid, resources = new[] { Item("cpu", "FC_Auto.xml", fcAuto), Item("cpu", "FC_Manual.xml", fcManual) } });
+            var summary = Session(new { action = "summary", sessionId = sid, topN = 10 });
+            Assert.Equal(2, summary.GetProperty("resourceCount").GetInt32());
+            Assert.Contains(summary.GetProperty("multiWriters").EnumerateArray(), m => m.GetProperty("symbol").GetString() == "MotorCmd" && m.GetProperty("distinctWriteSites").GetInt32() == 2);
+            Assert.Contains(summary.GetProperty("unresolvedCalls").EnumerateArray().Select(e => e.GetString()), n => n == "ExternalSysFC");
+        }
+        finally { Session(new { action = "close", sessionId = sid }); }
+    }
 }
