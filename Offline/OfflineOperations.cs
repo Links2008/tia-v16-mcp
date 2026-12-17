@@ -37,7 +37,7 @@ internal static class OfflineOperations
 
     public static object Catalog() => new {
         profile = "direct-offline", version = AppRelease.DisplayVersion,
-        targetVersion = "V16", v16Adaptation = "0.16.6-preview", candidateGenerationAvailable = true,
+        targetVersion = "V16", v16Adaptation = "0.16.7-preview", candidateGenerationAvailable = true,
         operations = AllowedOperations()
             .Select(op => new { name = op.Name, op.Description }).Concat(new[] {
                 new { name = "inspect_text_list", Description = "Inspect supplied classic XML or a Unified paired-YAML text-list bundle; bounded translation rows, no file access." }

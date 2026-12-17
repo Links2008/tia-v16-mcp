@@ -42,7 +42,7 @@ $fixtures = New-Item -ItemType Directory -Path (Join-Path $extras.FullName 'fixt
 Copy-Item -LiteralPath "$scripts\fixtures\v16\crossrefs" -Destination $fixtures.FullName -Recurse
 Copy-Item -LiteralPath "$scripts\verify_v16_plcsim.py","$scripts\v16_simulation_fixture.ps1" -Destination $extras.FullName
 Copy-Item -LiteralPath "$scripts\fixtures\v16\simulation" -Destination $fixtures.FullName -Recurse
-$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = '0.16.6-preview'; mode = 'Combined'; defaultProfile = 'Offline'; profiles = @('Offline','Native'); targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
+$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = '0.16.7-preview'; mode = 'Combined'; defaultProfile = 'Offline'; profiles = @('Offline','Native'); targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
 [IO.File]::WriteAllText((Join-Path $Destination 'v16-build.json'), ($info | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 Write-Output ('构建完成：' + $Destination)
 Write-Output '此结果仅代表代码构建完成，原生工程编译需另行验收。'

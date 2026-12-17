@@ -1,24 +1,31 @@
 # TIA Portal V16 MCP · 博途工程助手
 
 [![Windows tests](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml)
-[![V16 adaptation](https://img.shields.io/badge/version-0.16.6--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.6-preview)
+[![V16 adaptation](https://img.shields.io/badge/version-0.16.7--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.7-preview)
 [![TIA Portal V16](https://img.shields.io/badge/TIA%20Portal-V16-008781)](docs/v16/使用说明.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](build/Test-V16Environment.ps1)
 [![MIT License](https://img.shields.io/badge/license-MIT-475569)](LICENSE)
 
-通过 MCP 客户端检查西门子 PLC 梯形图、生成 SCL 源文件、预览 HMI 画面。安装博途 V16 后，还能通过 Openness 在工程副本中导入、编译、保存并读回结果。
+通过 MCP 客户端检查西门子 PLC 梯形图/功能块图、生成 SCL 源文件、分析超大型工程静态交叉引用与调用链影响面、预览 HMI 画面。安装博途 V16 后，还能通过 Openness 在隔离工程副本中导入、编译、保存并读回结果。
 
 [下载与安装](#下载与安装) · [快速开始](#快速开始) · [PLC 与 HMI 样例](scripts/fixtures/v16) · [中文手册](docs/v16/使用说明.md) · [原生验收记录](docs/v16/原生验收清单.md)
 
 ## 下载与安装
 
-[**下载 Windows x64 运行包 · 约 3.10 MiB**](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.6-preview/Siemens-V16-MCP-0.16.6-preview-win-x64.zip) · [v0.16.6-preview 发行说明与 SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.6-preview)
+[**下载 Windows x64 运行包 · 约 3.32 MiB**](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.7-preview/Siemens-V16-MCP-0.16.7-preview-win-x64.zip) · [v0.16.7-preview 发行说明与 SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.7-preview)
 
 解压到 `C:\TIA-MCP` 等新目录，保留完整目录结构。离线分析和博途原生共用一个程序，均需 Windows x64 和 .NET Framework 4.8 或更高版本。运行 MCP 无需安装 .NET 8、SDK 或 Python。桥接及仿真脚本另需 Python。
 
 **从旧版升级**　原生用户保留 `--tia-version=V16` 参数。离线用户将 `SiemensMCPServer.Offline.exe` 改为新目录下的 `server/SiemensMCPServer.Mcp.exe`，参数留空。
 
 [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-0.16.5-preview-projects.zip)（选用，沿用 v0.16.5 的样例）。解压后在博途 V16 中选择“解档”，将 `.zap16` 还原到新目录。
+
+## 0.16.7-preview 更新
+
+- **超大型工程分片增量交叉引用与影响面引擎**　新增 `xref_session_v16`（纯内存只读，支持分批 `ingest` / 单文件最高 16 MiB 分片 `ingest_chunk` / 延迟跨连接 HMI 联结 / BFS 调用链 `impact` / 多写冲突与未解析调用 `summary`），同时修复 `static_cross_references_v16` 的 5 类真实工业 XML 解析缺陷；离线分析操作扩展至 29 项并支持只读 TLS 桥接。
+- **LAD/FBD 模板与接口编辑扩展**　放开标准 FBD（`FlgNet/v4`），支持 `TypedConstant`、`SliceAccessModifier` 位片保真、高频标准指令集、扩展接口类型（`String[n]`/引号 UDT/一维 `Array`）及大型块精简输出参数 `includeInspection=false`。
+- **F-CPU 代码级安全硬护栏与生产级读写边界**　新增 `SafetyGuard` 永久禁止修改/删除/导入任何 `F_LAD`/`F_FBD`/`F_DB`/`F_STL` 安全对象与安全 XML；`SafeguardSettings` 新增 `ReadOnlyProjectPaths`（强制只读主工程，保留只读与 `.zap16` 备份）、`AllowedWriteGroups`、`ProtectedObjectPatterns` 与 `MaxTiaArchiveMiB`（默认 2 GiB，突破 `.zap16` 64 MiB 单成员限制）。
+- **SCL 源放置、TLS 桥接与运维加固**　`SourcePlacement` 支持 `(* ... *)` 块注释、真实工程引号块名及 V16 自动头属性回读；基线导出跳过旁观加密块/安全块至 `skippedProtected`；修复 `v16_bridge.py --once` TCP RST 断连挂起与超 8 MiB 防崩，统一 64 KiB 管道缓冲。详见[0.16.7 验证记录](docs/v16/0.16.7验证记录.md)。
 
 ## 0.16.6-preview 更新
 
