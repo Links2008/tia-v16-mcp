@@ -30,7 +30,7 @@
 ## 0.16.5-preview 更新
 
 - **虚拟机桥接**　用随包提供的 `scripts/v16_bridge.py` 在客户端和 Windows MCP 服务之间建立 TLS 1.3 加密连接。默认不监听，启动时需指定本地地址、客户端地址、端口和凭据。桥接不提供写入或下载操作。
-- **PLC 与 HMI 静态交叉引用**　`static_cross_references_v16` 可从 WinCC 画面控件追到变量表、PLC 地址和 LAD/SCL 使用点。需要提供导出 XML 和明确的连接映射。离线模式共 28 个分析操作。
+- **PLC 与 HMI 静态交叉引用**　`static_cross_references_v16` 可从 WinCC 画面控件追到变量表、PLC 地址和 LAD/SCL 使用点；大型工程（10 MiB+ / 数百个块）可用 `xref_session_v16` 分批/分片建增量索引、毫秒级多维查询与调用链影响面追踪。离线模式共 29 个分析操作。
 - **PLCSIM V16 复验**　独立脚本在私有桌面启动标准版虚拟 CPU，编译指定 S7-1500 样例，载入后读取 SIM 表并检查扫描计数。仅用于配套样例，不是通用下载工具。
 - [部署步骤、参数、验证结果与限制](docs/v16/0.16.5验证记录.md) · [交叉引用示例](scripts/fixtures/v16/crossrefs) · [仿真主程序](scripts/fixtures/v16/simulation/Main.scl)
 

@@ -67,7 +67,25 @@ def probe(cmd, native):
         rows = data["page"]["items"]
         assert {row["access"] for row in rows} == {"declaration","read","write","binding"}
         assert next(row for row in rows if row["access"]=="binding")["control"]=="TestValue"
-        print("Verified TLS MCP call, four reference roles, five denied calls",flush=True)
+        # 验证分片增量索引会话经由只读 TLS 桥接在 Offline 与 Native（多 Worker 亲和）双模式下均全通
+        def call_session(rid, payload):
+            encoded = json.dumps(payload)
+            sargs = {"module":"plc","operation":"xref_session_v16","argumentsJson":encoded} if native else {"operation":"xref_session_v16","input":encoded}
+            res = request(rid,"tools/call",{"name":name,"arguments":sargs})["result"]
+            assert not res.get("isError"), res
+            out = res["structuredContent"]["result"]
+            return out["data"] if native else out
+        xq = xref_query()
+        sid = call_session(11, {"action":"create","mappings":xq["mappings"]})["sessionId"]
+        half = len(xq["resources"]) // 2
+        call_session(12, {"action":"ingest","sessionId":sid,"resources":xq["resources"][:half]})
+        call_session(13, {"action":"ingest","sessionId":sid,"resources":xq["resources"][half:]})
+        sq = call_session(14, {"action":"query","sessionId":sid,"symbol":"BenchMid"})
+        assert {row["access"] for row in sq["page"]["items"]} == {"declaration","read","write","binding"}
+        simp = call_session(15, {"action":"impact","sessionId":sid,"symbol":"BenchMid"})
+        assert simp["counts"]["hmiBindings"] >= 1
+        assert call_session(16, {"action":"close","sessionId":sid})["closed"]
+        print("Verified TLS MCP call, four reference roles, sharded xref session, five denied calls",flush=True)
     finally:
         proc.stdin.close()
         try:

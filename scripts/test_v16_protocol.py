@@ -57,13 +57,13 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])
-        self.assertEqual(28, len(catalog["operations"]))
+        self.assertEqual(29, len(catalog["operations"]))
         sample = (Path(__file__).parent / "fixtures/v16/Logic_LAD.xml").read_text(encoding="utf-8-sig")
         refs = self.invoke("static_cross_references_v16", {"resources":[{"deviceId":"cpu","path":"Logic_LAD","xml":sample}]})
         self.assertTrue(refs["staticAnalysisOnly"])
         self.assertEqual({"EnableTest":"read", "SampleValid":"read", "Accepted":"write"},
                          {r["symbol"]:r["access"] for r in refs["page"]["items"] if r["language"]=="LAD"})
-        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing"):
+        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16"):
             response = self.call("siemens_offline_describe", operation=operation)
             self.assertFalse(response.get("isError"), response)
 
@@ -93,6 +93,26 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
         self.assertTrue(self.invoke("static_cross_references_v16", {**query, "maxItems":1})["page"]["hasMore"])
         self.assertFalse(any(r["access"] == "binding" for r in self.invoke("static_cross_references_v16",
                              {**query,"mappings":[]})["page"]["items"]))
+
+    def test_sharded_xref_session_over_stdio(self):
+        demo = Path(__file__).parent / "fixtures/v16/crossrefs"
+        docs = [{"deviceId": "Panel" if f.stem in ("Screen","Table") else "PLC",
+                 "path": f.name, "xml": f.read_text("utf-8-sig")} for f in sorted(demo.glob("*.xml"))]
+        created = self.invoke("xref_session_v16", {"action":"create","mappings":[{"plcId":"PLC","hmiId":"Panel","connection":"BenchLink"}]})
+        sid = created["sessionId"]
+        try:
+            mid = len(docs) // 2
+            b1 = self.invoke("xref_session_v16", {"action":"ingest","sessionId":sid,"resources":docs[:mid]})
+            b2 = self.invoke("xref_session_v16", {"action":"ingest","sessionId":sid,"resources":docs[mid:]})
+            self.assertEqual(len(docs), b2["totalResources"])
+            queried = self.invoke("xref_session_v16", {"action":"query","sessionId":sid,"symbol":"BenchMid"})
+            self.assertEqual({"declaration","read","write","binding"}, {r["access"] for r in queried["page"]["items"]})
+            impact = self.invoke("xref_session_v16", {"action":"impact","sessionId":sid,"symbol":"BenchMid"})
+            self.assertGreaterEqual(impact["counts"]["hmiBindings"], 1)
+            summary = self.invoke("xref_session_v16", {"action":"summary","sessionId":sid})
+            self.assertEqual(len(docs), summary["resourceCount"])
+        finally:
+            self.assertTrue(self.invoke("xref_session_v16", {"action":"close","sessionId":sid})["closed"])
 
     def test_lad_generation_edit_and_stale_hash_over_real_stdio(self):
         inspected = self.invoke("inspect_lad_v16", {"xml": LAD})
