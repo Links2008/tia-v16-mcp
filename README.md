@@ -166,3 +166,15 @@ dotnet test Offline.Tests/SiemensMCPServer.Offline.Tests.csproj -c Release -p:Re
 **姐妹项目（三菱 PLC）**：如果你同时在做三菱 FX3U/Q 系列与 GX Works2 / GX Simulator2 工程，欢迎查看 **[GX Works2 MCP](https://github.com/Links2008/gxworks2-mcp)**。
 
 本项目由社区维护，与西门子官方无隶属关系。Siemens 工程程序集由用户本机的博途安装提供。
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#Links2008/tia-v16-mcp&Date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Links2008/tia-v16-mcp&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Links2008/tia-v16-mcp&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Links2008/tia-v16-mcp&type=Date" />
+ </picture>
+</a>
