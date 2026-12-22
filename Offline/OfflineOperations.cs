@@ -25,7 +25,7 @@ internal static class OfflineOperations
         "validate_package_bindings", "validate_native_text_list", "validate_text_list_delta",
         "validate_text_list_bindings", "validate_text_list_workflow", "inspect_xml"
     };
-    private static readonly string[] Plc = { "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "trace_lad_v16", "diagnose_lad_v16", "change_impact_lad_v16", "static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16" };
+    private static readonly string[] Plc = { "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "trace_lad_v16", "diagnose_lad_v16", "change_impact_lad_v16", "static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16" };
     private static ExtensionOperation[] AllowedOperations() => FeatureOperations.Describe("comfort")
         .Where(op => Comfort.Contains(op.Name, StringComparer.Ordinal))
         .Concat(FeatureOperations.Describe("plc").Where(op => Plc.Contains(op.Name, StringComparer.Ordinal))).ToArray();

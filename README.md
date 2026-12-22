@@ -41,8 +41,8 @@ irm https://raw.githubusercontent.com/Links2008/tia-v16-mcp/main/install.ps1 | i
 
 ## 0.16.7-preview 更新
 
-- **生产级静态安全门禁与多语言 HMI 预览（新增）**　新增纯内存只读操作 `production_safety_audit_v16`（离线分析扩展至 **30** 项，同步支持只读 TLS 桥接），扫描多写冲突、Slice 位片与整字写重叠、F-CPU 安全块边界、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，支持 `includeHtmlReport=true` 输出独立可打印 SAT 验收报告；同步修复原生画面生成 SVG 预览硬编码 `"zh-CN"` 问题，改为自动匹配工程激活语言或显式 `culture`。
-- **超大型工程分片增量交叉引用与影响面引擎**　新增 `xref_session_v16`（纯内存只读，支持分批 `ingest` / 单文件最高 16 MiB 分片 `ingest_chunk` / 延迟跨连接 HMI 联结 / BFS 调用链 `impact` / 多写冲突与未解析调用 `summary`），同时修复 `static_cross_references_v16` 的 5 类真实工业 XML 解析缺陷；离线分析操作扩展至 30 项并支持只读 TLS 桥接。
+- **生产级静态安全门禁、I/O 三方核验、防篡改基线比对与多语言 HMI 预览（新增）**　新增 3 项纯内存只读生产分析操作（离线分析扩展至 **32** 项，全部开放至只读 TLS 桥接）：`production_safety_audit_v16`（多写/Slice 位片重叠/安全块边界/绝对地址/缺标题/HMI 断链 + 可打印 HTML 验收报告）、`io_table_audit_v16`（电气 CSV 点表 ↔ PLC 变量表/逻辑/HMI 三方核验）与 `baseline_drift_audit_v16`（受控基线 vs 现场程序防篡改语义风险比对）；同步修复原生画面生成 SVG 预览硬编码 `"zh-CN"` 问题。
+- **超大型工程分片增量交叉引用与影响面引擎**　新增 `xref_session_v16`（纯内存只读，支持分批 `ingest` / 单文件最高 16 MiB 分片 `ingest_chunk` / 延迟跨连接 HMI 联结 / BFS 调用链 `impact` / 多写冲突与未解析调用 `summary`），同时修复 `static_cross_references_v16` 的 5 类真实工业 XML 解析缺陷；离线分析操作扩展至 32 项并支持只读 TLS 桥接。
 - **LAD/FBD 模板与接口编辑扩展**　放开标准 FBD（`FlgNet/v4`），支持 `TypedConstant`、`SliceAccessModifier` 位片保真、高频标准指令集、扩展接口类型（`String[n]`/引号 UDT/一维 `Array`）及大型块精简输出参数 `includeInspection=false`。
 - **F-CPU 代码级安全硬护栏与生产级读写边界**　新增 `SafetyGuard` 永久禁止修改/删除/导入任何 `F_LAD`/`F_FBD`/`F_DB`/`F_STL` 安全对象与安全 XML；`SafeguardSettings` 新增 `ReadOnlyProjectPaths`（强制只读主工程，保留只读与 `.zap16` 备份）、`AllowedWriteGroups`、`ProtectedObjectPatterns` 与 `MaxTiaArchiveMiB`（默认 2 GiB，突破 `.zap16` 64 MiB 单成员限制）。
 - **SCL 源放置、TLS 桥接与运维加固**　`SourcePlacement` 支持 `(* ... *)` 块注释、真实工程引号块名及 V16 自动头属性回读；基线导出跳过旁观加密块/安全块至 `skippedProtected`；修复 `v16_bridge.py --once` TCP RST 断连挂起与超 8 MiB 防崩，统一 64 KiB 管道缓冲。详见[0.16.7 验证记录](docs/v16/0.16.7验证记录.md)。

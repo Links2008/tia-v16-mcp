@@ -73,7 +73,7 @@ public sealed class OfflineProtocolTests
         await using var wire = await Wire.Create();
         var catalog = await wire.Call("siemens_offline_catalog", new { });
         using var catalogData = JsonDocument.Parse(catalog.GetProperty("content")[0].GetProperty("text").GetString()!);
-        Assert.Equal(30, catalogData.RootElement.GetProperty("operations").GetArrayLength());
+        Assert.Equal(32, catalogData.RootElement.GetProperty("operations").GetArrayLength());
         Assert.False(catalogData.RootElement.GetProperty("runtimeMonitoringAvailable").GetBoolean());
         string xml = "<Document><Hmi.RuntimeScripting.VBScript ID='0'><AttributeList><Name>Refresh</Name><Code>Sub Refresh()\nx = SmartTags(\"État\")\nEnd Sub</Code></AttributeList></Hmi.RuntimeScripting.VBScript></Document>";
         string input = JsonSerializer.Serialize(new { resources = new[] { new { hmiId = "panel", path = "VBScripts/Refresh.xml", xml } }, view = "dependencies" });

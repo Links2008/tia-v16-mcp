@@ -57,13 +57,13 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])
-        self.assertEqual(30, len(catalog["operations"]))
+        self.assertEqual(32, len(catalog["operations"]))
         sample = (Path(__file__).parent / "fixtures/v16/Logic_LAD.xml").read_text(encoding="utf-8-sig")
         refs = self.invoke("static_cross_references_v16", {"resources":[{"deviceId":"cpu","path":"Logic_LAD","xml":sample}]})
         self.assertTrue(refs["staticAnalysisOnly"])
         self.assertEqual({"EnableTest":"read", "SampleValid":"read", "Accepted":"write"},
                          {r["symbol"]:r["access"] for r in refs["page"]["items"] if r["language"]=="LAD"})
-        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16"):
+        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16"):
             response = self.call("siemens_offline_describe", operation=operation)
             self.assertFalse(response.get("isError"), response)
 

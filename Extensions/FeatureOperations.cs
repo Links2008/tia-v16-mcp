@@ -62,6 +62,8 @@ namespace SiemensMCPServer.Extensions
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
                     Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
                     Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
+                    Op("io_table_audit_v16", "电气 I/O 点表 CSV 与博途 PLC 变量表、程序引用及 HMI 绑定三方一致性核验（纯内存只读）。", "local", false, LadV16ProductionTools.IoSchema()),
+                    Op("baseline_drift_audit_v16", "现场导出程序与受控基线防篡改语义风险比对：检出安全块变更、常闭互锁删减、新增绝对地址写入与时间/常量设定值篡改。", "local", false, LadV16ProductionTools.DriftSchema()),
                     Op("inspect_lad_v16", "读取 V16 LAD 原生模板中的网络、符号和指令支持情况；未知指令仅作检查。", "local", false, LadV16Operations.Schema("inspect_lad_v16")),
                     Op("build_lad_v16", "从 V16 LAD 模板选取和组合网络，生成新块并修改符号、常量及实例名；保持模板拓扑，返回候选 XML，尚未经过博途编译。", "local", false, LadV16Operations.Schema("build_lad_v16")),
                     Op("edit_lad_v16", "按完整模板摘要和精确旧值修改 V16 LAD 网络；保留未选择网络，不执行原生导入或编译。", "local", false, LadV16Operations.Schema("edit_lad_v16")),
@@ -83,6 +85,8 @@ namespace SiemensMCPServer.Extensions
             if (module == "plc" && operation == "static_cross_references_v16") return LadV16CrossReferences.Run(args);
             if (module == "plc" && operation == "xref_session_v16") return LadV16CrossReferenceSession.Run(args);
             if (module == "plc" && operation == "production_safety_audit_v16") return LadV16ProductionAudit.Run(args);
+            if (module == "plc" && operation == "io_table_audit_v16") return LadV16ProductionTools.RunIoAudit(args);
+            if (module == "plc" && operation == "baseline_drift_audit_v16") return LadV16ProductionTools.RunBaselineDrift(args);
             if (module == "plc" && LadV16AnalysisOperations.Supports(operation)) return LadV16AnalysisOperations.Run(operation, args);
             if (module == "comfort" && (operation == "inspect_template_v16" || operation == "build_screen_package_v16")) return ComfortV16Package.Run(operation, args);
             if (module == "plc" && (operation == "inspect_lad_v16" || operation == "build_lad_v16" || operation == "edit_lad_v16")) return LadV16Operations.Run(operation, args);
