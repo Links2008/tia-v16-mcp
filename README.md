@@ -1,7 +1,7 @@
 # TIA Portal V16 MCP · 博途工程助手
 
 [![Windows tests](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Links2008/tia-v16-mcp/actions/workflows/tests.yml)
-[![V16 adaptation](https://img.shields.io/badge/version-0.16.7--preview-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.7-preview)
+[![Version v1.0](https://img.shields.io/badge/version-v1.0-0969da)](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.0)
 [![TIA Portal V16](https://img.shields.io/badge/TIA%20Portal-V16-008781)](docs/v16/使用说明.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](build/Test-V16Environment.ps1)
 [![MIT License](https://img.shields.io/badge/license-MIT-475569)](LICENSE)
@@ -29,7 +29,7 @@ irm https://raw.githubusercontent.com/Links2008/tia-v16-mcp/main/install.ps1 | i
 
 ### 方式三：手动下载 ZIP / 网页配置向导
 
-[**下载 Windows x64 运行包 · 约 3.32 MiB**](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.7-preview/Siemens-V16-MCP-0.16.7-preview-win-x64.zip) · [v0.16.7-preview 发行说明与 SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/tag/v0.16.7-preview) · [网页配置向导](docs/site/index.html)
+[**查看 v1.0 发布页与 Windows x64 运行包**](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.0) · [全部 Releases](https://github.com/Links2008/tia-v16-mcp/releases) · [网页配置向导](docs/site/index.html)
 
 解压到 `C:\TIA-MCP` 等新目录，保留完整目录结构。离线分析和博途原生共用一个程序，均需 Windows x64 和 .NET Framework 4.8 或更高版本。运行 MCP 无需安装 .NET 8、SDK 或 Python。桥接及仿真脚本另需 Python。
 
@@ -39,10 +39,18 @@ irm https://raw.githubusercontent.com/Links2008/tia-v16-mcp/main/install.ps1 | i
 
 [五份博途示例工程](https://github.com/Links2008/tia-v16-mcp/releases/download/v0.16.5-preview/Siemens-V16-MCP-0.16.5-preview-projects.zip)（选用，沿用 v0.16.5 的样例）。解压后在博途 V16 中选择“解档”，将 `.zap16` 还原到新目录。
 
+## v1.0 更新（2026-12-22）
+
+- **生产级静态安全门禁、I/O 三方核验与防篡改基线比对**：新增 3 项纯内存只读生产分析操作（离线分析扩展至 **32** 项，全部开放至只读 TLS 桥接）：
+  - `production_safety_audit_v16`：扫描 SimaticML XML 与纯文本 `.scl` 中的多写冲突、Slice 位片与整字写重叠、F-CPU 安全块边界、绝对地址 `%Q`/`%M` 硬编码、缺失网络标题与 HMI 绑定断链，支持 `includeHtmlReport=true` 输出可打印 SAT 验收报告；
+  - `io_table_audit_v16`：电气 CSV 点表 ↔ PLC 变量表/逻辑 ↔ HMI 绑定三方一致性核验；
+  - `baseline_drift_audit_v16`：受控基线 vs 现场程序防篡改语义风险比对（检出安全块变更、常闭互锁删减、新增绝对地址写入与时间/常量篡改）。
+- **多语言触摸屏预览修复**：修复 `HmiSession.Generation.cs` 画面 SVG 预览硬编码 `"zh-CN"` 问题，改为优先显式 `culture` 或工程首个激活语言，防止非中文工程误报 `captionUnavailable`。
+- **零门槛安装与 Star 引导**：新增 AI 自动安装手册（`docs/install.md`）、PowerShell 一键安装脚本（`install.ps1`）与静态配置向导页（`docs/site/index.html`），并在一键安装与非 `-Json` 环境自检通过后提供一次性中英文 Star 提示。
+
 ## 0.16.7-preview 更新
 
-- **生产级静态安全门禁、I/O 三方核验、防篡改基线比对与多语言 HMI 预览（新增）**　新增 3 项纯内存只读生产分析操作（离线分析扩展至 **32** 项，全部开放至只读 TLS 桥接）：`production_safety_audit_v16`（多写/Slice 位片重叠/安全块边界/绝对地址/缺标题/HMI 断链 + 可打印 HTML 验收报告）、`io_table_audit_v16`（电气 CSV 点表 ↔ PLC 变量表/逻辑/HMI 三方核验）与 `baseline_drift_audit_v16`（受控基线 vs 现场程序防篡改语义风险比对）；同步修复原生画面生成 SVG 预览硬编码 `"zh-CN"` 问题。
-- **超大型工程分片增量交叉引用与影响面引擎**　新增 `xref_session_v16`（纯内存只读，支持分批 `ingest` / 单文件最高 16 MiB 分片 `ingest_chunk` / 延迟跨连接 HMI 联结 / BFS 调用链 `impact` / 多写冲突与未解析调用 `summary`），同时修复 `static_cross_references_v16` 的 5 类真实工业 XML 解析缺陷；离线分析操作扩展至 32 项并支持只读 TLS 桥接。
+- **超大型工程分片增量交叉引用与影响面引擎**　新增 `xref_session_v16`（纯内存只读，支持分批 `ingest` / 单文件最高 16 MiB 分片 `ingest_chunk` / 延迟跨连接 HMI 联结 / BFS 调用链 `impact` / 多写冲突与未解析调用 `summary`），同时修复 `static_cross_references_v16` 的 5 类真实工业 XML 解析缺陷。
 - **LAD/FBD 模板与接口编辑扩展**　放开标准 FBD（`FlgNet/v4`），支持 `TypedConstant`、`SliceAccessModifier` 位片保真、高频标准指令集、扩展接口类型（`String[n]`/引号 UDT/一维 `Array`）及大型块精简输出参数 `includeInspection=false`。
 - **F-CPU 代码级安全硬护栏与生产级读写边界**　新增 `SafetyGuard` 永久禁止修改/删除/导入任何 `F_LAD`/`F_FBD`/`F_DB`/`F_STL` 安全对象与安全 XML；`SafeguardSettings` 新增 `ReadOnlyProjectPaths`（强制只读主工程，保留只读与 `.zap16` 备份）、`AllowedWriteGroups`、`ProtectedObjectPatterns` 与 `MaxTiaArchiveMiB`（默认 2 GiB，突破 `.zap16` 64 MiB 单成员限制）。
 - **SCL 源放置、TLS 桥接与运维加固**　`SourcePlacement` 支持 `(* ... *)` 块注释、真实工程引号块名及 V16 自动头属性回读；基线导出跳过旁观加密块/安全块至 `skippedProtected`；修复 `v16_bridge.py --once` TCP RST 断连挂起与超 8 MiB 防崩，统一 64 KiB 管道缓冲。详见[0.16.7 验证记录](docs/v16/0.16.7验证记录.md)。
