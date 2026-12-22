@@ -417,8 +417,9 @@ namespace SiemensMCPServer.Extensions
                 if (!LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
                     throw new ArgumentException("baselineResources 包含非法 deviceId 或 path。");
                 string key = r.DeviceId + "\n" + r.Path;
-                if (!baseMap.TryAdd(key, (r, TextListDocument.Hash(r.Xml ?? ""))))
+                if (baseMap.ContainsKey(key))
                     throw new ArgumentException("baselineResources 包含重复路径: " + r.Path);
+                baseMap[key] = (r, TextListDocument.Hash(r.Xml ?? ""));
             }
 
             var currMap = new Dictionary<string, (LadV16CrossReferences.Resource res, string sha)>(StringComparer.OrdinalIgnoreCase);
@@ -427,8 +428,9 @@ namespace SiemensMCPServer.Extensions
                 if (!LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
                     throw new ArgumentException("currentResources 包含非法 deviceId 或 path。");
                 string key = r.DeviceId + "\n" + r.Path;
-                if (!currMap.TryAdd(key, (r, TextListDocument.Hash(r.Xml ?? ""))))
+                if (currMap.ContainsKey(key))
                     throw new ArgumentException("currentResources 包含重复路径: " + r.Path);
+                currMap[key] = (r, TextListDocument.Hash(r.Xml ?? ""));
             }
 
             var findings = new List<object>();
