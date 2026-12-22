@@ -22,6 +22,7 @@ namespace SiemensMCPServer.Mcp
             public NativeGenerationSpec() { }
             [JsonRequired] public ComfortGenerationResource[] Resources { get; set; } = Array.Empty<ComfortGenerationResource>();
             public ComfortPlcSymbol[] PlcSymbols { get; set; } = Array.Empty<ComfortPlcSymbol>();
+            public string? Culture { get; set; }
         }
 
         public object PreviewHmiGeneration(string hmiId, string expectedContentVersion, string specificationJson)
@@ -105,6 +106,9 @@ namespace SiemensMCPServer.Mcp
                 string packageDirectory = Path.Combine(directory, "package");
                 Directory.CreateDirectory(packageDirectory);
                 var filesToWrite = generated.GetProperty("files").Deserialize<ComfortPackageFile[]>(JsonDefaults.Options)!;
+                string previewCulture = ClassicXmlDocument.ResolveDrawingCulture(
+                    spec.Culture,
+                    project!.LanguageSettings.ActiveLanguages.Select(l => l.Culture.Name));
                 var drawings = new List<object>();
                 foreach (var file in filesToWrite)
                 {
@@ -114,7 +118,7 @@ namespace SiemensMCPServer.Mcp
                     if (!file.Path.EndsWith("/payload.xml", StringComparison.Ordinal) ||
                         TransferFiles.Xml(file.Content).Root?.Element("Hmi.Screen.Screen") == null) continue;
                     var drawing = JsonSerializer.SerializeToElement(
-                        new ClassicXmlDocument(file.Content).InspectDrawing("zh-CN", file.Sha256), JsonDefaults.Options);
+                        new ClassicXmlDocument(file.Content).InspectDrawing(previewCulture, file.Sha256), JsonDefaults.Options);
                     string? svgPath = null;
                     if (drawing.GetProperty("previewAvailable").GetBoolean())
                     {
@@ -131,7 +135,7 @@ namespace SiemensMCPServer.Mcp
                 return new
                 {
                     planId = preview.GetProperty("planId"), candidateSha256 = preview.GetProperty("candidateSha256"),
-                    target = inventory, drawingPreviews = drawings, validation = generated.GetProperty("validation"),
+                    target = inventory, previewCulture, drawingPreviews = drawings, validation = generated.GetProperty("validation"),
                     nativePreview = preview, sourceDirectory = packageDirectory, simulation = false, nativeTemplateExported = true,
                     nativeCompileVerified = false, plcSymbolsNativeVerified = false, projectChanged = false, projectSaved = false
                 };

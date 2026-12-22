@@ -22,6 +22,28 @@ namespace SiemensMCPServer.Mcp
     {
         private static readonly XNamespace Svg = "http://www.w3.org/2000/svg";
 
+        /// <summary>
+        /// 解析画面 SVG 绘制预览使用的语言区域：优先使用显式请求语言，其次采用工程首个激活语言，最后回退为 zh-CN。
+        /// </summary>
+        internal static string ResolveDrawingCulture(string? requested, IEnumerable<string>? activeCultures)
+        {
+            if (!string.IsNullOrWhiteSpace(requested))
+            {
+                string trimmed = requested!.Trim();
+                if (trimmed.Length > 128) throw new ArgumentException("预览语言长度不能超过 128 字符。");
+                return trimmed;
+            }
+            if (activeCultures != null)
+            {
+                foreach (string culture in activeCultures)
+                {
+                    if (!string.IsNullOrWhiteSpace(culture) && culture.Trim().Length <= 128)
+                        return culture.Trim();
+                }
+            }
+            return "zh-CN";
+        }
+
         private static string? DrawingColor(XElement node, string name)
         {
             var fields = node.Elements("AttributeList").Elements(name).ToArray();

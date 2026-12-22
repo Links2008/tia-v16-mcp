@@ -20,7 +20,7 @@ public sealed class OfflineProfileTests
         Assert.False(catalog.GetProperty("runtimeMonitoringAvailable").GetBoolean());
         Assert.False(catalog.GetProperty("filesystemAccessAvailable").GetBoolean());
         var names = catalog.GetProperty("operations").EnumerateArray().Select(item => item.GetProperty("name").GetString()).ToArray();
-        Assert.Equal(29, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names);
+        Assert.Equal(30, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names); Assert.Contains("production_safety_audit_v16", names);
         Assert.Contains("static_cross_references_v16", names);
         Assert.Contains("xref_session_v16", names);
         Assert.Contains("inspect_screen_drawing", names);

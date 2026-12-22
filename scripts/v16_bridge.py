@@ -19,7 +19,7 @@ NATIVE = {"tia_read_extension"}
 READS = {"tia_list_processes", "tia_attach", "tia_detach", "tia_get_status", "plc_list_targets",
          "tia_read_device_hardware", "plc_read_object", "plc_read_resource", "hmi_read_object",
          "hmi_read_classic_resource"}
-LOCAL = {"plc": {"static_cross_references_v16", "xref_session_v16", "inspect_lad_v16", "inspect_source"},
+LOCAL = {"plc": {"static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16", "inspect_lad_v16", "inspect_source"},
          "comfort": {"inspect_screen_drawing", "analyze_hmi_references", "validate_hmi_bindings"}}
 
 
