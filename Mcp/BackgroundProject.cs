@@ -74,6 +74,11 @@ namespace SiemensMCPServer.Mcp
                 ?? throw new ArgumentException("Top-level device not found.");
             var items = new List<object>();
             int rows = 0;
+            static string? TryAttr(IEngineeringObject obj, string attr)
+            {
+                try { return Convert.ToString(obj.GetAttribute(attr), System.Globalization.CultureInfo.InvariantCulture); }
+                catch { return null; }
+            }
             void Visit(HardwareObject parent, int depth)
             {
                 if (depth > 32) throw new InvalidOperationException("Device tree exceeds 32 levels.");
@@ -81,23 +86,51 @@ namespace SiemensMCPServer.Mcp
                 {
                     var network = item.GetService<NetworkInterface>();
                     rows += 1 + item.Addresses.Count + (network?.Nodes.Count ?? 0);
-                    if (rows > 1000) throw new InvalidOperationException("Hardware snapshot exceeds 1000 rows.");
+                    if (rows > 2000) throw new InvalidOperationException("Hardware snapshot exceeds 2000 rows.");
+                    long[] hwIds = item.HwIdentifiers.Select(h => h.Identifier).ToArray();
+                    string[] ioSystems = network == null
+                        ? Array.Empty<string>()
+                        : network.IoControllers.Select(c => c.IoSystem?.Name)
+                            .Concat(network.IoConnectors.Select(c => c.ConnectedToIoSystem?.Name))
+                            .Where(s => !string.IsNullOrWhiteSpace(s))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .Select(s => s!)
+                            .ToArray();
                     items.Add(new {
                         item.Name, item.TypeIdentifier, depth,
+                        positionNumber = item.PositionNumber,
+                        classification = item.Classification.ToString(),
+                        hwIdentifiers = hwIds,
                         addresses = item.Addresses.Select(a => new { io = a.IoType.ToString(), start = a.StartAddress, length = a.Length }).ToArray(),
-                        interfaces = network?.Nodes.Select(n => new { n.Name, kind = n.NodeType.ToString(), subnet = n.ConnectedSubnet?.Name }).ToArray() ?? Array.Empty<object>()
+                        interfaces = network?.Nodes.Select(n => new {
+                            n.Name, kind = n.NodeType.ToString(), subnet = n.ConnectedSubnet?.Name,
+                            ipAddress = TryAttr(n, "Address"),
+                            subnetMask = TryAttr(n, "SubnetMask"),
+                            pnDeviceName = TryAttr(n, "PnDeviceName")
+                        }).ToArray() ?? Array.Empty<object>(),
+                        ioSystems
                     });
                     Visit(item, depth + 1);
                 }
             }
             Visit(device, 0);
-            return new { deviceName = device.Name, items, projectChanged = false, onlineAccess = false };
+            var subnets = project.Subnets.Select(s => new {
+                s.Name, typeIdentifier = s.TypeIdentifier, netType = s.NetType.ToString(),
+                ioSystems = s.IoSystems.Select(io => new { io.Name, io.Number }).ToArray()
+            }).ToArray();
+            return new {
+                deviceName = device.Name,
+                deviceHwIdentifiers = device.HwIdentifiers.Select(h => h.Identifier).ToArray(),
+                simulationDuringBlockCompilationEnabled = project.IsSimulationDuringBlockCompilationEnabled,
+                projectSubnets = subnets,
+                items, projectChanged = false, onlineAccess = false
+            };
         }
 
         public bool CheckDetach()
         {
             if (ownsPortal && project != null && project.IsModified)
-                throw new InvalidOperationException("Save the background project before detaching. Unsaved work would be lost.");
+                throw new InvalidOperationException("Save the background project before detaching. Compilation can mark a copy modified. Review tia_get_status, then use tia_save_project with the approved expectedProjectPath. No changes were discarded.");
             return ownsPortal;
         }
 
@@ -184,7 +217,9 @@ namespace SiemensMCPServer.Mcp
                 portal = new TiaPortal(TiaPortalMode.WithoutUserInterface);
                 ownsPortal = true;
                 processId = portal.GetCurrentProcess().Id;
-                var rootDir = Directory.CreateDirectory(root);
+                // Openness validates DirectoryInfo.ToString(), which must retain the full path on .NET Framework.
+                var rootDir = new DirectoryInfo(Path.GetFullPath(root));
+                rootDir.Create();
                 createdRoot = true;
                 project = portal.Projects.Create(rootDir, projectName);
                 projectPath = project.Path.FullName;

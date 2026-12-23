@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -12,6 +13,8 @@ namespace SiemensMCPServer.Mcp
     // Only navigates descendants of the selected HMI/PLC software. Parent/services are excluded.
     internal static class EngineeringNative
     {
+        private static readonly ConcurrentDictionary<Type, MethodInfo?> FindMethodCache = new ConcurrentDictionary<Type, MethodInfo?>();
+
         internal static object Resolve(object root, string path)
         {
             object node = root;
@@ -20,11 +23,69 @@ namespace SiemensMCPServer.Mcp
             if (parts.Length > 128 || parts.Any(p => p.Length == 0)) throw new ArgumentException("Invalid engineering path.");
             foreach (string part in parts)
             {
-                var child = Children(node, "").SingleOrDefault(c => c.Key == part);
-                if (child.Value == null) throw new InvalidOperationException("Object path no longer exists. Browse the engineering target again: " + path);
-                node = child.Value;
+                if (!TryResolveStep(node, part, out object? next) || next == null)
+                    throw new InvalidOperationException("Object path no longer exists. Browse the engineering target again: " + path);
+                node = next;
             }
             return node;
+        }
+        /// <summary>
+        /// 优先使用 O(1) 属性直取（p:段）与 Openness 原生 Find(string)（n:段），避免在 500 块组合对象上做 O(N) 跨进程 COM 枚举。
+        /// </summary>
+        internal static bool TryResolveStep(object node, string part, out object? resolved)
+        {
+            resolved = null;
+            if (part.StartsWith("p:", StringComparison.Ordinal))
+            {
+                string propName = Uri.UnescapeDataString(part.Substring(2));
+                if (propName == "Parent" || propName == "Language") return false;
+                if (node is PlcSoftware && !PlcPolicy.AllowsRootNavigator(propName)) return false;
+                if (node is IEngineeringObject eng)
+                {
+                    try
+                    {
+                        object? comp = eng.GetComposition(propName);
+                        if (comp != null) { resolved = comp; return true; }
+                    }
+                    catch { }
+                }
+                var prop = node.GetType().GetProperty(propName, BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null && prop.CanRead && prop.GetIndexParameters().Length == 0 &&
+                    typeof(IEngineeringCompositionOrObject).IsAssignableFrom(prop.PropertyType))
+                {
+                    object? val = prop.GetValue(node, null);
+                    if (val != null) { resolved = val; return true; }
+                }
+            }
+            else if (part.StartsWith("n:", StringComparison.Ordinal) && node is IEngineeringComposition composition)
+            {
+                string targetName = Uri.UnescapeDataString(part.Substring(2));
+                var findMethod = FindMethodCache.GetOrAdd(composition.GetType(),
+                    t => t.GetMethod("Find", BindingFlags.Public | BindingFlags.Instance, null, new[] { typeof(string) }, null));
+                if (findMethod != null)
+                {
+                    try
+                    {
+                        object? found = findMethod.Invoke(composition, new object[] { targetName });
+                        if (found != null)
+                        {
+                            var nameProp = found.GetType().GetProperty("Name");
+                            if (nameProp?.PropertyType == typeof(string) &&
+                                string.Equals((string?)nameProp.GetValue(found, null), targetName, StringComparison.Ordinal))
+                            {
+                                resolved = found;
+                                return true;
+                            }
+                        }
+                        if (found == null) return false;
+                    }
+                    catch { }
+                }
+            }
+            var child = Children(node, "").SingleOrDefault(c => c.Key == part);
+            if (child.Value == null) return false;
+            resolved = child.Value;
+            return true;
         }
         private static string Key(object child, int index)
         {
@@ -86,16 +147,17 @@ namespace SiemensMCPServer.Mcp
         }
         internal static bool HasDynamicAncestor(object root, string path)
         {
+            // PLC 软件树不存在 HMI Dynamizations 绑定，直接跳过以消除整条路径的重复 COM 遍历。
+            if (path.Length == 0 || root is PlcSoftware) return false;
             object node = root;
-            if (path.Length == 0) return false;
             foreach (string part in path.Split('/'))
             {
                 // Bindings on a composite property also protect its text items/parts.
                 // Explicit traversal into Dynamizations/EventHandlers remains available.
                 if (part.StartsWith("p:", StringComparison.Ordinal) && Dynamic(node, Uri.UnescapeDataString(part.Substring(2)))) return true;
-                var child = Children(node, "").SingleOrDefault(c => c.Key == part);
-                if (child.Value == null) throw new InvalidOperationException("Object path changed while checking owner dynamizations.");
-                node = child.Value;
+                if (!TryResolveStep(node, part, out object? next) || next == null)
+                    throw new InvalidOperationException("Object path changed while checking owner dynamizations.");
+                node = next;
             }
             return false;
         }

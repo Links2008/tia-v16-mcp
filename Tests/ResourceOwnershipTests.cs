@@ -30,6 +30,27 @@ public sealed class ResourceOwnershipTests
         internal JsonElement Read(string id) => JsonDocument.Parse(File.ReadAllBytes(FilePath(id))).RootElement.Clone();
         public void Dispose() { if (Directory.Exists(Root)) Directory.Delete(Root, true); }
     }
+    [Fact] public async System.Threading.Tasks.Task BriefLedgerContentionDoesNotReplayReservation()
+    {
+        using var temp = new Scratch();
+        var store = new ResourceOwnership(temp.Root, new Driver());
+        Directory.CreateDirectory(temp.Resources);
+        using var held = new FileStream(Path.Combine(temp.Resources, "ledger.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        held.Lock(0, 1);
+        var started = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = System.Threading.Tasks.Task.Run(() => { started.SetResult(true); return store.Begin("contention"); });
+        try
+        {
+            await started.Task;
+            await System.Threading.Tasks.Task.Delay(100);
+            Assert.False(pending.IsCompleted);
+        }
+        finally { held.Unlock(0, 1); }
+        string id = await pending;
+        Assert.True(File.Exists(temp.FilePath(id)));
+        Assert.Single(Directory.GetFiles(temp.Resources, "*.json"));
+    }
+
     [Fact] public void ReservationPrecedesWorkAndCleanupIntentPrecedesConfirmedExit()
     {
         using var temp = new Scratch(); var driver = new Driver(); driver.Add();

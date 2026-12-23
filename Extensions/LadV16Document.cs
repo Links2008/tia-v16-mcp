@@ -11,7 +11,7 @@ namespace SiemensMCPServer.Extensions
     {
         internal static readonly XNamespace Flg = "http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4";
         private static readonly string[] BasicParts = { "Contact", "Coil", "SCoil", "RCoil", "O" };
-        private static readonly string[] TemplateParts = { "TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG" };
+        private static readonly string[] TemplateParts = { "TON", "TOF", "TP", "TONR", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG" };
         private readonly XDocument document;
         private readonly XElement block;
         private readonly XElement[] networks;
@@ -24,8 +24,21 @@ namespace SiemensMCPServer.Extensions
             SourceSha256 = TextListDocument.Hash(xml);
             document = TransferFiles.Xml(xml);
             if (document.Root?.Name != "Document") throw new ArgumentException("需要完整原生 Document XML。");
-            var elements = document.Descendants().Take(50001).ToArray();
-            if (elements.Length > 50000 || elements.Any(e => e.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("LAD/FBD XML 超过元素数或嵌套限制。");
+            var ids = new HashSet<uint>();
+            int nodeCount = 0;
+            var stack = new Stack<(XElement El, int Depth)>();
+            stack.Push((document.Root, 0));
+            while (stack.Count > 0)
+            {
+                var (el, depth) = stack.Pop();
+                if (depth > 0)
+                {
+                    if (++nodeCount > 50000 || depth > 64) throw new ArgumentException("LAD/FBD XML 超过元素数或嵌套限制。");
+                    var idAttr = el.Attribute("ID");
+                    if (idAttr != null && !ids.Add(ObjectId(idAttr.Value))) throw new ArgumentException("文档内存在重复对象 ID。");
+                }
+                foreach (var child in el.Elements()) stack.Push((child, depth + 1));
+            }
             var engineering = document.Root.Elements("Engineering").ToArray();
             if (engineering.Length != 1 || (string?)engineering[0].Attribute("version") != "V16") throw new ArgumentException("模板必须来自 Engineering version=V16，不能修改版本号冒充兼容。");
             var blocks = document.Root.Elements().Where(e => e.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal)).ToArray();
@@ -35,8 +48,6 @@ namespace SiemensMCPServer.Extensions
             // 明确仅放开标准 LAD 与 FBD（共用 FlgNet/v4）；安全块 F_LAD/F_FBD 仍严格拒绝。
             if (!IsFlgLanguage(blockLanguage)) throw new ArgumentException("块的 ProgrammingLanguage 必须是 LAD 或 FBD（安全块与非图形语言不支持）。");
             Name(block.Element("AttributeList")?.Element("Name")?.Value);
-            var ids = new HashSet<uint>();
-            foreach (var id in elements.Attributes("ID")) if (!ids.Add(ObjectId(id.Value))) throw new ArgumentException("文档内存在重复对象 ID。");
             networks = block.Elements("ObjectList").Elements("SW.Blocks.CompileUnit").ToArray();
             if (networks.Length == 0 || networks.Length > 256) throw new ArgumentException("模板需要 1 至 256 个 LAD/FBD 网络。");
             if (networks.Any(n => n.Attribute("ID") == null)) throw new ArgumentException("每个网络必须具有原生 ID。");
@@ -145,6 +156,15 @@ namespace SiemensMCPServer.Extensions
                 indices = Array.Empty<object>(), texts = InspectTexts(unit)
             };
             var net = Network(unit); var parts = net.Element(Flg + "Parts")!; var unknown = UnknownParts(net);
+            // 单趟预建每个 Part/Call UId 对应的端口清单，消除 O(Parts × Wires) 嵌套扫描
+            var portsByUid = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var c in net.Element(Flg + "Wires")!.Descendants(Flg + "NameCon"))
+            {
+                string cUid = (string?)c.Attribute("UId") ?? "";
+                if (cUid.Length == 0) continue;
+                if (!portsByUid.TryGetValue(cUid, out var list)) portsByUid[cUid] = list = new List<string>();
+                list.Add((string?)c.Attribute("Name") ?? "");
+            }
             return new {
                 networkId = (string?)unit.Attribute("ID"), empty = false, templateEditable = unknown.Length == 0, unknownParts = unknown,
                 indices = InspectIndices(parts), texts = InspectTexts(unit),
@@ -164,9 +184,12 @@ namespace SiemensMCPServer.Extensions
                     partUid = (string?)p.Attribute("UId"), scope = (string?)Instance(p)!.Attribute("Scope"),
                     components = Components(Instance(p)!), editable = SimpleComponents(Instance(p)!) && VariableScope(Instance(p)!)
                 }).ToArray(),
-                instructions = parts.Elements().Where(p => p.Name != Flg + "Access").Select(p => new {
-                    uid = (string?)p.Attribute("UId"), instruction = (string?)p.Attribute("Name") ?? (string?)p.Element(Flg + "CallInfo")?.Attribute("Name"),
-                    kind = p.Name.LocalName, declaredPorts = net.Element(Flg + "Wires")!.Descendants(Flg + "NameCon").Where(c => (string?)c.Attribute("UId") == (string?)p.Attribute("UId")).Select(c => (string?)c.Attribute("Name")).ToArray()
+                instructions = parts.Elements().Where(p => p.Name != Flg + "Access").Select(p => {
+                    string pUid = (string?)p.Attribute("UId") ?? "";
+                    return new {
+                        uid = (string?)p.Attribute("UId"), instruction = (string?)p.Attribute("Name") ?? (string?)p.Element(Flg + "CallInfo")?.Attribute("Name"),
+                        kind = p.Name.LocalName, declaredPorts = portsByUid.TryGetValue(pUid, out var pl) ? pl.ToArray() : Array.Empty<string>()
+                    };
                 }).ToArray()
             };
         }

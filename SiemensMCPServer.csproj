@@ -53,8 +53,8 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.Xml.Linq" />
-    <PackageReference Include="System.Text.Json" Version="10.0.10" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <ItemGroup>

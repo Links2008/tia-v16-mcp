@@ -40,6 +40,8 @@ namespace SiemensMCPServer.Mcp
         public string? SourceBlock { get; set; }
         public int? SourceBlockNumber { get; set; }
         public string? SourceInventory { get; set; }
+        public string? SingleTargetName { get; set; }
+        public string[]? DeclaredSourceTargets { get; set; }
         public SourcePlacement? Placement { get; set; }
         [System.Text.Json.Serialization.JsonIgnore] public object? OriginalSource { get; set; }
     }
@@ -118,14 +120,14 @@ namespace SiemensMCPServer.Mcp
         public EngineeringWorkflow(IEngineeringBackend backend, string root, Func<SafeguardSettings>? settings = null, Func<DateTime>? utcNow = null) { this.backend = backend; this.root = root; policy = new PreviewPolicy(settings, utcNow); }
         public object Preview(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits = null,
             string nativeType = "", CreationArgument[]? arguments = null, string sourceDirectory = "", bool overwrite = false,
-            Action<EngineeringPlan, string>? exportBefore = null, SourcePlacement? placement = null)
+            Action<EngineeringPlan, string>? exportBefore = null, SourcePlacement? placement = null, string? singleTargetName = null)
         {
             policy.RequireCapacity(pending, item => item.Created, item => item.Expires);
             var before = backend.ReadEngineering(targetId, path);
             if (before.Fingerprint != fingerprint) throw new InvalidOperationException("Object changed; read it again.");
             if (before.Errors.Length != 0) throw new InvalidOperationException("Object inspection is incomplete: " + string.Join("; ", before.Errors));
             if (placement != null && action != "source") throw new ArgumentException("Placement requires a source plan.");
-            var plan = new EngineeringPlan { Action = action, Before = before, NativeType = nativeType, Arguments = arguments ?? Array.Empty<CreationArgument>(), Overwrite = overwrite, Placement = placement };
+            var plan = new EngineeringPlan { Action = action, Before = before, NativeType = nativeType, Arguments = arguments ?? Array.Empty<CreationArgument>(), Overwrite = overwrite, Placement = placement, SingleTargetName = singleTargetName };
             switch (action)
             {
                 case "edit": plan.Candidate = before.Edit(edits!); break;
@@ -139,14 +141,17 @@ namespace SiemensMCPServer.Mcp
             string id = Guid.NewGuid().ToString("N");
             plan.Directory = Path.Combine(root, id); Directory.CreateDirectory(plan.Directory);
             object? importOperations = null;
+            object? dbReinitRisk = null;
             if (HasFiles(action))
             {
-                TransferFiles.Copy(sourceDirectory, Path.Combine(plan.Directory, "candidate-files"));
+                string candidateFiles = Path.Combine(plan.Directory, "candidate-files");
+                TransferFiles.Copy(sourceDirectory, candidateFiles);
                 importOperations = backend.ValidateImport(plan);
                 string baseline = Path.Combine(plan.Directory, "before-export");
                 if (exportBefore != null) exportBefore(plan, baseline);
                 else backend.ExportEngineering(targetId, path, baseline, requireComplete: true);
-                plan.BaselineHash = TransferFiles.SemanticHash(Path.Combine(plan.Directory, "before-export"));
+                plan.BaselineHash = TransferFiles.SemanticHash(baseline);
+                dbReinitRisk = SafetyGuard.AnalyzeDbReinitRisk(baseline, candidateFiles);
             }
             if (action == "delete")
             {
@@ -160,7 +165,7 @@ namespace SiemensMCPServer.Mcp
             string hash = TextListDocument.Hash(json + "\n" + TransferFiles.Hash(files));
             var item = new Pending { Plan = plan, Hash = hash, Created = policy.Now, Expires = policy.Expires };
             var report = new { planId = id, action, targetId, path, candidateSha256 = hash, beforeFingerprint = before.Fingerprint,
-                changes = edits, nativeType, arguments = plan.Arguments, overwrite, files, importOperations, artifactDirectory = plan.Directory, sourceBlock = plan.SourceBlock,
+                changes = edits, nativeType, arguments = plan.Arguments, overwrite, files, importOperations, dbReinitRisk, artifactDirectory = plan.Directory, sourceBlock = plan.SourceBlock,
                 sourceOptions = plan.Placement,
                 nativeImportScope = placement != null ? "Generate the reviewed declaration in the selected group. Check sourceOptions for external source replacement or removal."
                     : action == "source" ? "Offline native source generation. May replace the blocks declared in the reviewed source; retains the external source in the project."

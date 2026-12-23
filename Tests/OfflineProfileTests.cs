@@ -20,7 +20,8 @@ public sealed class OfflineProfileTests
         Assert.False(catalog.GetProperty("runtimeMonitoringAvailable").GetBoolean());
         Assert.False(catalog.GetProperty("filesystemAccessAvailable").GetBoolean());
         var names = catalog.GetProperty("operations").EnumerateArray().Select(item => item.GetProperty("name").GetString()).ToArray();
-        Assert.Equal(32, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names); Assert.Contains("production_safety_audit_v16", names); Assert.Contains("io_table_audit_v16", names); Assert.Contains("baseline_drift_audit_v16", names);
+        Assert.Equal(42, names.Length); Assert.Contains("inspect_text_list", names); Assert.Contains("analyze_script_triggers", names); Assert.Contains("production_safety_audit_v16", names); Assert.Contains("io_table_audit_v16", names); Assert.Contains("baseline_drift_audit_v16", names); Assert.Contains("build_watch_table_v16", names); Assert.Contains("hardware_network_audit_v16", names);
+        foreach (string op in new[] { "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16" }) Assert.Contains(op, names);
         Assert.Contains("static_cross_references_v16", names);
         Assert.Contains("xref_session_v16", names);
         Assert.Contains("inspect_screen_drawing", names);

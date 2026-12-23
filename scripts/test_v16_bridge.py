@@ -46,14 +46,25 @@ def probe(cmd, native):
                 raise RuntimeError("Unexpected reply or EOF")
             return response
     try:
-        request(1,"initialize",{"protocolVersion":"2025-11-25","capabilities":{},
+        init_resp = request(1,"initialize",{"protocolVersion":"2025-11-25","capabilities":{},
                 "clientInfo":{"name":"v16-bridge-smoke","version":"1"}})
+        instr = init_resp["result"].get("instructions", "")
+        if native:
+            assert "tia_read_extension" in instr, instr
+        else:
+            assert "siemens_offline_" in instr and "tia_read_extension" not in instr, instr
         request(None,"notifications/initialized",{})
         listed = request(2,"tools/list",{})["result"]["tools"]
         assert {t["name"] for t in listed} == (bridge.NATIVE if native else bridge.OFFLINE)
         for idx,name in enumerate(["tia_attach","tia_save_project","plc_apply_object_plan","tia_retrieve_offline_project","tia_read_extension"], 3):
             denied = request(idx,"tools/call",{"name":name,"arguments":{"module":"plc","operation":"prepare_source"}})
             assert denied["error"]["code"] == -32601, denied
+        # 畸形参数必须返回 -32602 而不是崩溃断开整条会话
+        bad_params = request(8, "tools/call", None)
+        assert bad_params["error"]["code"] == -32602, bad_params
+        if native:
+            bad_args = request(9, "tools/call", {"name": "tia_read_extension", "arguments": []})
+            assert bad_args["error"]["code"] == -32602, bad_args
         query = json.dumps(xref_query())
         op = "static_cross_references_v16"
         args = {"module":"plc","operation":op,"argumentsJson":query} if native else {"operation":op,"input":query}

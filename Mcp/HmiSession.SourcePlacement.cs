@@ -136,5 +136,71 @@ namespace SiemensMCPServer.Mcp
                 o.TargetGroup, sourceRetained=retained!=null, sourceReplaced=o.ReplaceExistingSource,
                 readback.FileSha256, projectSaved=false, compileRequired=true };
         }
+
+        /// <summary>
+        /// SourcePlacement 精准单目标基线：通过原生 Find O(1) 定位目标分组与目标对象，存在时仅导出该 1 个对象
+        /// （支持 DB Reinit 风险分析与防并发改动），彻底消除 PreviewPlacedSource 退化为 2 次全 PLC 导出。
+        /// </summary>
+        private void ExportPlacedTargetBaseline(EngineeringPlan plan, string directory)
+        {
+            var o = plan.Placement!;
+            var input = PlcSourceFiles.Read(Path.Combine(plan.Directory, "candidate-files"));
+            var software = (PlcSoftware)FindPlcReference(plan.Before.TargetId).Software;
+            Directory.CreateDirectory(directory);
+
+            bool udt = o.Kind == "PlcStruct";
+            bool groupExists = true;
+            object? existing = null;
+            if (udt)
+            {
+                PlcTypeGroup grp = software.TypeGroup;
+                if (o.TargetGroup.Length > 0)
+                {
+                    foreach (string seg in o.TargetGroup.Split('/'))
+                    {
+                        var next = grp.Groups.Find(seg);
+                        if (next == null) { groupExists = false; break; }
+                        grp = next;
+                    }
+                }
+                if (groupExists) existing = grp.Types.Find(o.Name);
+            }
+            else
+            {
+                PlcBlockGroup grp = software.BlockGroup;
+                if (o.TargetGroup.Length > 0)
+                {
+                    foreach (string seg in o.TargetGroup.Split('/'))
+                    {
+                        var next = grp.Groups.Find(seg);
+                        if (next == null) { groupExists = false; break; }
+                        grp = next;
+                    }
+                }
+                if (groupExists) existing = grp.Blocks.Find(o.Name);
+            }
+
+            bool exportedXml = false;
+            if (existing != null && TransferNative.ExportMethod(existing) != null)
+            {
+                TransferNative.Export(existing, Path.Combine(directory, "target"));
+                exportedXml = true;
+            }
+            bool extSourceExists = software.ExternalSourceGroup.ExternalSources.Find(input.Name) != null;
+            File.WriteAllText(Path.Combine(directory, "placement-baseline.json"),
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    format = "v16-placement-single-v1",
+                    targetId = plan.Before.TargetId,
+                    kind = o.Kind,
+                    name = o.Name,
+                    targetGroup = o.TargetGroup,
+                    groupExists,
+                    targetExists = existing != null,
+                    exportedXml,
+                    externalSourceName = input.Name,
+                    externalSourceExists = extSourceExists
+                }, JsonDefaults.Options), new System.Text.UTF8Encoding(false));
+        }
     }
 }

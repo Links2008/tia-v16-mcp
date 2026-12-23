@@ -26,7 +26,14 @@ namespace SiemensMCPServer.Extensions
     }
     internal sealed class LadV16Network
     {
-        internal string BlockId = "", Id = "", Signature = "";
+        internal string BlockId = "", Id = "";
+        private string? signatureCache;
+        internal Func<string>? SignatureFactory;
+        internal string Signature
+        {
+            get => signatureCache ??= (SignatureFactory != null ? SignatureFactory() : "");
+            set { signatureCache = value; SignatureFactory = null; }
+        }
         internal Dictionary<string, XElement> Parts = new Dictionary<string, XElement>(StringComparer.Ordinal);
         internal Dictionary<string, XElement> Accesses = new Dictionary<string, XElement>(StringComparer.Ordinal);
         internal Dictionary<string, XElement> Ports = new Dictionary<string, XElement>(StringComparer.Ordinal);
@@ -64,13 +71,23 @@ namespace SiemensMCPServer.Extensions
         internal static bool Supported(XElement part)
         {
             string kind = Kind(part);
-            if (!new[] { "Contact", "Coil", "SCoil", "RCoil", "O" }.Contains(kind)) return false;
+            if (!new[] { "Contact", "Coil", "SCoil", "RCoil", "O", "A", "X", "Not" }.Contains(kind)) return false;
             if (part.Attributes().Any(a => a.Name != "Name" && a.Name != "UId" && a.Name != "Version")) return false;
             if (part.Elements().Any(e => e.Name != LadV16Document.Flg + "Negated" && e.Name != LadV16Document.Flg + "TemplateValue")) return false;
+            bool isMultiGate = kind == "O" || kind == "A" || kind == "X";
+            if (isMultiGate)
+            {
+                if (part.Elements(LadV16Document.Flg + "TemplateValue").Any(e => (string?)e.Attribute("Name") != "Card")) return false;
+                if (part.Elements(LadV16Document.Flg + "Negated").Any(e => !((string?)e.Attribute("Name") ?? "").StartsWith("in", StringComparison.Ordinal))) return false;
+                return true;
+            }
+            if (kind == "Not")
+            {
+                return !part.Elements(LadV16Document.Flg + "TemplateValue").Any() && !part.Elements(LadV16Document.Flg + "Negated").Any();
+            }
             if (part.Elements(LadV16Document.Flg + "Negated").Any(e => (string?)e.Attribute("Name") != "operand") || part.Elements(LadV16Document.Flg + "Negated").Count() > 1) return false;
-            if (part.Elements(LadV16Document.Flg + "TemplateValue").Any(e => kind == "O" ? (string?)e.Attribute("Name") != "Card"
-                : (string?)e.Attribute("Name") != "operand_type" || !string.Equals(e.Value, "Bool", StringComparison.OrdinalIgnoreCase))) return false;
-            return kind != "O" || !part.Elements(LadV16Document.Flg + "Negated").Any();
+            if (part.Elements(LadV16Document.Flg + "TemplateValue").Any(e => (string?)e.Attribute("Name") != "operand_type" || !string.Equals(e.Value, "Bool", StringComparison.OrdinalIgnoreCase))) return false;
+            return true;
         }
         internal void ValidateFlow()
         {
@@ -78,12 +95,15 @@ namespace SiemensMCPServer.Extensions
             foreach (var part in Parts)
             {
                 string kind = Kind(part.Value); if (!Supported(part.Value)) continue;
-                var pins = kind == "O" ? Enumerable.Range(1, int.Parse(part.Value.Elements(LadV16Document.Flg + "TemplateValue").Single(e => (string?)e.Attribute("Name") == "Card").Value)).Select(i => "in" + i) : new[] { "in" };
+                bool isMultiGate = kind == "O" || kind == "A" || kind == "X";
+                var pins = isMultiGate
+                    ? Enumerable.Range(1, int.Parse(part.Value.Elements(LadV16Document.Flg + "TemplateValue").Single(e => (string?)e.Attribute("Name") == "Card").Value)).Select(i => "in" + i)
+                    : new[] { "in" };
                 foreach (string pin in pins)
                 {
                     if (!Ports.TryGetValue(part.Key + ":" + pin, out var wire)) { Issues.Add("缺少能流端口: " + part.Key + ":" + pin); continue; }
-                    var sources = wire.Elements().Where(e => e.Name == LadV16Document.Flg + "Powerrail" || e.Name == LadV16Document.Flg + "NameCon" && (string?)e.Attribute("Name") == "out").ToArray();
-                    if (sources.Length != 1 || wire.Elements().Any(e => e.Name != LadV16Document.Flg + "NameCon" && e.Name != LadV16Document.Flg + "Powerrail")) Issues.Add("能流来源不唯一或未解析: " + part.Key);
+                    var sources = wire.Elements().Where(e => e.Name == LadV16Document.Flg + "Powerrail" || e.Name == LadV16Document.Flg + "IdentCon" || e.Name == LadV16Document.Flg + "NameCon" && (string?)e.Attribute("Name") == "out").ToArray();
+                    if (sources.Length != 1 || wire.Elements().Any(e => e.Name != LadV16Document.Flg + "NameCon" && e.Name != LadV16Document.Flg + "Powerrail" && e.Name != LadV16Document.Flg + "IdentCon")) Issues.Add("能流来源不唯一或未解析: " + part.Key);
                     foreach (var source in sources.Where(e => e.Name == LadV16Document.Flg + "NameCon")) edges[part.Key].Add(Uid(source));
                 }
             }
@@ -100,7 +120,14 @@ namespace SiemensMCPServer.Extensions
     }
     internal sealed class LadV16Graph
     {
-        internal string BlockId = "", SourceSha256 = "", HeaderSignature = "";
+        internal string BlockId = "", SourceSha256 = "";
+        private string? headerSignatureCache;
+        internal Func<string>? HeaderSignatureFactory;
+        internal string HeaderSignature
+        {
+            get => headerSignatureCache ??= (HeaderSignatureFactory != null ? HeaderSignatureFactory() : "");
+            set { headerSignatureCache = value; HeaderSignatureFactory = null; }
+        }
         internal List<LadV16Network> Networks = new List<LadV16Network>();
         internal IEnumerable<LadV16Reference> References => Networks.SelectMany(n => n.References);
         internal IEnumerable<string> Issues => Networks.SelectMany(n => n.Issues.Select(i => n.Id + ": " + i));
@@ -111,12 +138,24 @@ namespace SiemensMCPServer.Extensions
     {
         internal LadV16Graph AnalysisGraph(string? owner = null)
         {
-            var graph = new LadV16Graph { BlockId = owner ?? block.Element("AttributeList")!.Element("Name")!.Value, SourceSha256 = SourceSha256,
-                HeaderSignature = block.Name + ":" + NetworkSignature(block.Element("AttributeList")!) };
+            var headerAttr = block.Element("AttributeList")!;
+            var blockName = block.Name;
+            var graph = new LadV16Graph
+            {
+                BlockId = owner ?? headerAttr.Element("Name")!.Value,
+                SourceSha256 = SourceSha256,
+                HeaderSignatureFactory = () => blockName + ":" + NetworkSignature(headerAttr)
+            };
             foreach (var unit in networks.Where(n => !IsEmpty(n)))
             {
                 var net = Network(unit);
-                var model = new LadV16Network { BlockId = graph.BlockId, Id = (string)unit.Attribute("ID")!, Signature = graph.HeaderSignature + ":" + graph.Networks.Count + ":" + NetworkSignature(net) };
+                int netIndex = graph.Networks.Count;
+                var model = new LadV16Network
+                {
+                    BlockId = graph.BlockId,
+                    Id = (string)unit.Attribute("ID")!,
+                    SignatureFactory = () => graph.HeaderSignature + ":" + netIndex + ":" + NetworkSignature(net)
+                };
                 foreach (var node in net.Element(Flg + "Parts")!.Elements())
                 {
                     if (node.Name == Flg + "Access") model.Accesses.Add(LadV16Network.Uid(node), node);
@@ -137,7 +176,10 @@ namespace SiemensMCPServer.Extensions
                         foreach (var endpoint in wire.Elements(Flg + "NameCon"))
                         {
                             string uid = LadV16Network.Uid(endpoint), pin = (string)endpoint.Attribute("Name")!, kind = LadV16Network.Kind(model.Parts[uid]);
-                            string role = pin == "operand" && kind == "Contact" ? "read" : pin == "operand" && new[] { "Coil", "SCoil", "RCoil" }.Contains(kind) ? "write" : "unknown";
+                            bool isFbdGateRead = (new[] { "A", "O", "X" }.Contains(kind) && pin.StartsWith("in", StringComparison.Ordinal))
+                                || (kind == "Not" && pin == "in");
+                            string role = (pin == "operand" && kind == "Contact") || isFbdGateRead ? "read"
+                                : pin == "operand" && new[] { "Coil", "SCoil", "RCoil" }.Contains(kind) ? "write" : "unknown";
                             model.References.Add(new LadV16Reference { BlockId = graph.BlockId, NetworkId = model.Id, PartUid = uid, AccessUid = LadV16Network.Uid(access), Pin = pin, Instruction = kind, Role = role, Symbol = symbol });
                             if (role == "unknown") model.Issues.Add("引用读写方向未知: " + uid + ":" + pin);
                         }
@@ -149,7 +191,7 @@ namespace SiemensMCPServer.Extensions
                     if (kind == "Contact" && LadV16Network.Symbol(model.Operand(part.Key)) == null && !LadV16Network.BooleanLiteral(model.Operand(part.Key)).HasValue)
                         model.Issues.Add("触点操作数或类型未解析: " + part.Key);
                     if (new[] { "Coil", "SCoil", "RCoil" }.Contains(kind) && LadV16Network.Symbol(model.Operand(part.Key)) == null) model.Issues.Add("线圈写入目标不明确: " + part.Key);
-                    if (kind != "Contact" && kind != "O" && model.Ports.ContainsKey(part.Key + ":out")) model.Issues.Add("线圈/调用的后续能流尚未解释: " + part.Key);
+                    if (!new[] { "Contact", "O", "A", "X", "Not" }.Contains(kind) && model.Ports.ContainsKey(part.Key + ":out")) model.Issues.Add("线圈/调用的后续能流尚未解释: " + part.Key);
                 }
                 model.ValidateFlow(); graph.Networks.Add(model);
             }

@@ -18,6 +18,8 @@ namespace SiemensMCPServer.Mcp
         private Project? project;
         private string? projectPath;
         private IList<HmiReference> hmis = new List<HmiReference>();
+        private List<SoftwareReference>? cachedSoftwareCatalog;
+        private Project? cachedSoftwareCatalogProject;
         private TextListWorkflow? workflow;
         private UnifiedEditWorkflow? unifiedWorkflow;
         private EngineeringWorkflow? engineeringWorkflow;
@@ -296,27 +298,34 @@ namespace SiemensMCPServer.Mcp
         {
             return CompileSelected(targetId, CompileServiceResolver.Resolve(target, targetId, false, CompileService, () => Array.Empty<CompileScope>()), projectPath, processId);
         }
-        private static object CompileSelected(string targetId, CompileSelection<ICompilable> selected, string? projectPath = null, int? processId = null)
+        private object CompileSelected(string targetId, CompileSelection<ICompilable> selected, string? projectPath = null, int? processId = null)
         {
             CompilerResult result = selected.Service.Compile();
             var rows = new CompileMessages();
             AddMessages(result.Messages, rows);
             var messages = rows.Ordered();
-            return new { targetId, projectPath, processId, toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly), downloadPerformed = false, state = result.State.ToString(), errors = result.ErrorCount, warnings = result.WarningCount,
+            bool modified = project != null && project.IsModified;
+            return new { targetId, projectPath, processId, projectModified = modified,
+                saveRequiredBeforeDetach = ownsPortal && modified, toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly), downloadPerformed = false, state = result.State.ToString(), errors = result.ErrorCount, warnings = result.WarningCount,
                 diagnostics = rows.Important(), messages, messagesTruncated = rows.Count > messages.Length, totalMessages = rows.Count, projectSaved = false,
                 compileScope = new { kind = selected.Scope.Kind, path = selected.Scope.Path, nativeType = selected.Scope.Target.GetType().FullName,
                     ownerFallback = selected.OwnerFallback, includesOwningScope = selected.OwnerFallback } };
         }
 
-        private static void AddMessages(IEnumerable<CompilerResultMessage> source, CompileMessages destination)
+        private static void AddMessages(IEnumerable<CompilerResultMessage> source, CompileMessages destination, string parentOwner = "")
         {
             foreach (var message in source)
             {
                 var state = message.State.ToString();
                 var description = message.Description;
-                destination.Add(state, new { state, description, message.Path, message.ErrorCount, message.WarningCount },
+                string owner = !string.IsNullOrWhiteSpace(message.Path) ? message.Path : parentOwner;
+                int? lineNumber = PlcSourceVelocity.TryExtractCompilerLine(description);
+                destination.Add(state, new { state, description, path = message.Path, owner, line = lineNumber, message.ErrorCount, message.WarningCount },
                     !string.IsNullOrWhiteSpace(description));
-                AddMessages(message.Messages, destination);
+                string nextOwner = !string.IsNullOrWhiteSpace(message.Path)
+                    ? message.Path
+                    : (!string.IsNullOrWhiteSpace(description) && message.Messages.Count > 0 ? description : parentOwner);
+                AddMessages(message.Messages, destination, nextOwner);
             }
         }
 
@@ -375,7 +384,7 @@ namespace SiemensMCPServer.Mcp
                 try
                 {
                     // Invalidate every preview before closing, even if reopening fails.
-                    workflow = null; unifiedWorkflow = null; engineeringWorkflow = null; classicXmlWorkflow = null;
+                    workflow = null; unifiedWorkflow = null; engineeringWorkflow = null; classicXmlWorkflow = null; projectTranslationWorkflow = null; extensionPlans.Clear();
                     project.Close();
                     project = null;
                     if (portal.Projects.Count != 0) throw new InvalidOperationException("Another project is open; the saved project was not reopened.");
@@ -402,8 +411,26 @@ namespace SiemensMCPServer.Mcp
                 throw new InvalidOperationException("Expected absolute project path does not match the attached project.");
         }
 
+        private void InvalidateSoftwareCatalog()
+        {
+            cachedSoftwareCatalog = null;
+            cachedSoftwareCatalogProject = null;
+        }
+
+        private List<SoftwareReference> DiscoverSoftwareCached(bool forceRefresh = false)
+        {
+            CheckProject();
+            if (!forceRefresh && cachedSoftwareCatalog != null && ReferenceEquals(cachedSoftwareCatalogProject, project))
+                return cachedSoftwareCatalog;
+            cachedSoftwareCatalog = SoftwareCatalog.Discover(project!).ToList();
+            cachedSoftwareCatalogProject = project;
+            return cachedSoftwareCatalog;
+        }
+
         private void ResetWorkflows()
         {
+            InvalidateSoftwareCatalog();
+            ClearContextCache();
             string sessionRoot = Path.Combine(artifactRoot, Guid.NewGuid().ToString("N"));
             workflow = new TextListWorkflow(this, Path.Combine(sessionRoot, "classic"), features, safeguards, identity: () => new {
                 projectPath, processId, apiVersion = typeof(Project).Assembly.GetName().Version?.ToString(),
@@ -482,7 +509,9 @@ namespace SiemensMCPServer.Mcp
         {
             // Siemens disposes a portal created here, and only detaches from existing instances.
             ownsPortal = false;
-            workflow = null; unifiedWorkflow = null; engineeringWorkflow = null; classicXmlWorkflow = null; hmis = new List<HmiReference>(); project = null; projectPath = null; processId = null;
+            InvalidateSoftwareCatalog();
+            ClearContextCache();
+            workflow = null; unifiedWorkflow = null; engineeringWorkflow = null; classicXmlWorkflow = null; projectTranslationWorkflow = null; extensionPlans.Clear(); hmis = new List<HmiReference>(); project = null; projectPath = null; processId = null;
             if (portal != null) { portal.Dispose(); portal = null; }
             if (attachmentResource != null) { ResourceOwnership.Current.ReleaseAttachment(attachmentResource); attachmentResource = null; }
         }

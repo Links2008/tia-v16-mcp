@@ -10,7 +10,7 @@
     <Compile Include="../Shared/AppRelease.cs" Link="Shared/AppRelease.cs"/>
     <Compile Include="../Shared/ReleaseStamp.cs" Link="Shared/ReleaseStamp.cs"/>
     <Compile Include="../Analysis/*.cs" Link="Analysis/%(Filename)%(Extension)"/>
-    <PackageReference Include="System.Text.Json" Version="10.0.16"/><PackageReference Include="YamlDotNet" Version="18.1.0"/>
+    <PackageReference Include="System.Text.Json" Version="10.0.16"/><PackageReference Include="YamlDotNet" Version="18.1.2"/>
     <Reference Include="System.Xml.Linq"/><Reference Include="System.Drawing"/>
     <Reference Include="System.IO.Compression"/>
     <Compile Include="../Shared/ITextListDocument.cs" Link="Shared/ITextListDocument.cs"/>

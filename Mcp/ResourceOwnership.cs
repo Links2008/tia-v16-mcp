@@ -175,9 +175,21 @@ namespace SiemensMCPServer.Mcp
                 privateDirectory(Path.GetDirectoryName(directory)!); privateDirectory(directory);
                 string path = Path.Combine(directory, "ledger.lock"); Ordinary(path);
                 using (var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite)) {
-                    if (stream.Length == 0) { stream.WriteByte(48); stream.Flush(true); }
-                    stream.Lock(0, 1);
-                    try { return action(); } finally { stream.Unlock(0, 1); }
+                    // A different process may briefly hold the ledger during worker shutdown.
+                    // Retry only acquisition (ERROR_LOCK_VIOLATION), never replay the operation.
+                    var elapsed = Stopwatch.StartNew();
+                    while (true)
+                    {
+                        try { stream.Lock(0, 1); break; }
+                        catch (IOException ex) when ((ex.HResult & 0xffff) == 33 && elapsed.ElapsedMilliseconds < 2000)
+                        { System.Threading.Thread.Sleep(20); }
+                    }
+                    try
+                    {
+                        if (stream.Length == 0) { stream.WriteByte(48); stream.Flush(true); }
+                        return action();
+                    }
+                    finally { stream.Unlock(0, 1); }
                 }
             }
         }
@@ -290,8 +302,17 @@ namespace SiemensMCPServer.Mcp
                 if (record.State != "launching" || record.Process != null) throw new InvalidOperationException("Resource already bound.");
                 var identity = capture();
                 if (record.Ownership == "private" && Records().Any(r => r.ResourceId != id && !Terminal(r) && ((r.Process?.Same(identity) ?? false) || r.Members.Any(m => m.Same(identity))))) throw new InvalidOperationException("Another retained claim references the process.");
-                if (record.Ownership == "attached" && Records().Any(r => r.ResourceId != id && !Terminal(r) && r.Ownership == "attached" && (r.Process?.Same(identity) ?? false)))
-                    throw new InvalidOperationException("Another native attachment owns or retains uncertainty for this exact TIA process. Inspect that claim before attaching again.");
+                var existingAttach = record.Ownership == "attached"
+                    ? Records().FirstOrDefault(r => r.ResourceId != id && !Terminal(r) && r.Ownership == "attached" && (r.Process?.Same(identity) ?? false))
+                    : null;
+                if (existingAttach != null)
+                {
+                    string ownerState = driver.State(existingAttach.Owner);
+                    string hint = ownerState == "alive"
+                        ? "Another active native attachment owns this exact TIA process."
+                        : "A stale attachment record (resourceId=" + existingAttach.ResourceId + ", ownerState=" + ownerState + ", file=" + FilePath(existingAttach.ResourceId) + ") retains uncertainty for this exact TIA process.";
+                    throw new InvalidOperationException(hint + " Inspect that claim before attaching again.");
+                }
                 record.Process = identity; record.State = "active"; record.UpdatedAt = Now(); Write(record); return true;
             });
         }

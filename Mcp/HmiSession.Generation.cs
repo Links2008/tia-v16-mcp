@@ -92,7 +92,7 @@ namespace SiemensMCPServer.Mcp
                     Height = (int)screenAttributes.Element("Height")!,
                     ExistingScreens = screens.Select(s => new ComfortV16ExistingScreen
                     {
-                        Name = s.Name, Number = (uint)GenerationScreenAttributes(Export(s)).Element("Number")!
+                        Name = s.Name, Number = ReadScreenNumber(s, Export)
                     }).ToArray(),
                     ExistingTagTables = tables.Select(t => t.Name).ToArray(),
                     ExistingTagNames = tables.SelectMany(t => t.Tags.Cast<Tag>()).Select(t => t.Name).ToArray()
@@ -151,5 +151,20 @@ namespace SiemensMCPServer.Mcp
 
         private static IEnumerable<TagTable> EnumerateTagTables(TagTableComposition tables, TagUserFolderComposition folders) =>
             tables.Cast<TagTable>().Concat(folders.Cast<TagUserFolder>().SelectMany(folder => EnumerateTagTables(folder.TagTables, folder.Folders)));
+        private static uint ReadScreenNumber(Screen screen, Func<object, string> exportFallback)
+        {
+            // 优先直接读取 Openness 原生 Screen.Number 属性，避免对几十上百张已有画面执行 N 次全量 XML 导出。
+            try
+            {
+                var prop = screen.GetType().GetProperty("Number");
+                if (prop != null && prop.GetIndexParameters().Length == 0)
+                {
+                    object? val = prop.GetValue(screen, null);
+                    if (val != null) return Convert.ToUInt32(val, System.Globalization.CultureInfo.InvariantCulture);
+                }
+            }
+            catch { }
+            return (uint)GenerationScreenAttributes(exportFallback(screen)).Element("Number")!;
+        }
     }
 }

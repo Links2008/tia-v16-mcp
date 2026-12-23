@@ -95,12 +95,44 @@ namespace SiemensMCPServer.Analysis
                 var document = TransferFiles.Xml(supplied.Xml);
                 var roots = document.Root?.Elements().Where(e => e.Name.NamespaceName == "" && e.Name.LocalName.StartsWith("Hmi.", StringComparison.Ordinal)).ToArray();
                 if (document.Root?.Name != "Document" || roots?.Length != 1) throw new ArgumentException("Each HMI resource must contain one native classic Hmi resource in Document.");
-                var nodes = roots[0].DescendantsAndSelf().Take(100001).ToArray();
-                if (nodes.Length > 100000 || (elements += nodes.Length) > 2000000 || nodes.Any(n => n.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("HMI resource element/depth limits exceeded.");
-                var ids = nodes.Where(n => n.Attribute("ID") != null).ToArray();
-                if (ids.GroupBy(n => n.Attribute("ID")!.Value, StringComparer.Ordinal).Any(g => g.Count() != 1)) throw new ArgumentException("Duplicate native XML IDs.");
-                var resource = new Resource { Input = supplied, Root = roots[0], Ids = ids.ToDictionary(n => n.Attribute("ID")!.Value, StringComparer.Ordinal),
-                    Paths = nodes.ToDictionary(n => n, Path) };
+                // 单趟 O(N) 迭代 DFS 同时校验元素数/嵌套深度、去重 ID 并线性构造整棵树的精确 XPath（消除 O(N^2) ElementsBeforeSelf）
+                var nodes = new List<XElement>();
+                var idDict = new Dictionary<string, XElement>(StringComparer.Ordinal);
+                var paths = new Dictionary<XElement, string>();
+                string rootPath = "/Document[1]/" + roots[0].Name.LocalName + "[" + (roots[0].ElementsBeforeSelf(roots[0].Name).Count() + 1).ToString(CultureInfo.InvariantCulture) + "]";
+                var dfs = new Stack<(XElement El, int Depth, string XPath)>();
+                dfs.Push((roots[0], 1, rootPath));
+                while (dfs.Count > 0)
+                {
+                    var (el, depth, xpath) = dfs.Pop();
+                    if (nodes.Count >= 100000 || ++elements > 2000000 || depth > 64)
+                        throw new ArgumentException("HMI resource element/depth limits exceeded.");
+                    nodes.Add(el);
+                    paths[el] = xpath;
+                    var idAttr = el.Attribute("ID");
+                    if (idAttr != null)
+                    {
+                        if (idDict.ContainsKey(idAttr.Value)) throw new ArgumentException("Duplicate native XML IDs.");
+                        idDict[idAttr.Value] = el;
+                    }
+                    var childList = el.Elements().ToList();
+                    if (childList.Count > 0)
+                    {
+                        var sibCounts = new Dictionary<XName, int>();
+                        var childXPaths = new string[childList.Count];
+                        for (int ci = 0; ci < childList.Count; ci++)
+                        {
+                            var ch = childList[ci];
+                            sibCounts.TryGetValue(ch.Name, out int cIdx);
+                            cIdx++;
+                            sibCounts[ch.Name] = cIdx;
+                            childXPaths[ci] = xpath + "/" + ch.Name.LocalName + "[" + cIdx.ToString(CultureInfo.InvariantCulture) + "]";
+                        }
+                        for (int ci = childList.Count - 1; ci >= 0; ci--)
+                            dfs.Push((childList[ci], depth + 1, childXPaths[ci]));
+                    }
+                }
+                var resource = new Resource { Input = supplied, Root = roots[0], Ids = idDict, Paths = paths };
                 resources.Add(resource);
                 foreach (var tag in nodes.Where(n => n.Name == "Hmi.Tag.Tag"))
                 {

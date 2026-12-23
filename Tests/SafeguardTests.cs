@@ -247,8 +247,90 @@ public sealed class SafeguardTests
         string failsafeTagXml = standardXml.Replace("<ProgrammingLanguage>FBD</ProgrammingLanguage>", "<ProgrammingLanguage>DB</ProgrammingLanguage><IsFailsafe>true</IsFailsafe>");
         Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetyXml(TransferFiles.Xml(failsafeTagXml), "import"));
 
-        // 源码标记拦截与放行
-        SafetyGuard.RequireNotSafetySource("FUNCTION \"Normal\" : Void\nBEGIN\nEND_FUNCTION", "source");
+        // 源码标记拦截与放行（含注释不误杀与多写法拦截）
+        SafetyGuard.RequireNotSafetySource("FUNCTION \"Normal\" : Void\n// Mention F_DB in comment only\n/* F_LAD in block comment */\nBEGIN\nEND_FUNCTION", "source");
         Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetySource("FUNCTION_BLOCK \"FB1\"\n{ S7_Failsafe := 'TRUE' }\nBEGIN\nEND_FUNCTION_BLOCK", "source"));
+        Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetySource("FUNCTION_BLOCK \"FB2\"\n{ S7_Failsafe := TRUE }\nBEGIN\nEND_FUNCTION_BLOCK", "source"));
+
+        // S7_Failsafe XML 属性拦截
+        string s7AttrXml = "<Document><Engineering version='V16'/><SW.Blocks.FB ID='0'><AttributeList><Name>B1</Name><ProgrammingLanguage>LAD</ProgrammingLanguage><Attribute Name='S7_Failsafe'>true</Attribute></AttributeList></SW.Blocks.FB></Document>";
+        Assert.Throws<InvalidOperationException>(() => SafetyGuard.RequireNotSafetyXml(TransferFiles.Xml(s7AttrXml), "import"));
+
+        // 父级普通组包含 F-CPU 安全子块时，子树删除校验必须硬阻断
+        var normalGroup = new FakeBlock { Name = "Area1_Group", ProgrammingLanguage = "" };
+        var nestedSafety = new FakeBlock { Name = "F_Interlock", ProgrammingLanguage = "F_LAD", Parent = normalGroup };
+        Assert.Throws<InvalidOperationException>(() =>
+            SafetyGuard.RequireNoSafetyInSubtree(normalGroup, n => ReferenceEquals(n, normalGroup) ? new object[] { nestedSafety } : Array.Empty<object>(), "delete"));
+    }
+
+    [Fact]
+    public void SourceExtractionPlacementLexingDbReinitRiskAndNativeLineLimitWorkCorrectly()
+    {
+        // 多声明源码提取全部块名（忽略注释内假声明）
+        string multi = "// FUNCTION \"FakeInComment\" : Void\nFUNCTION \"FC_One\" : Void\nBEGIN\nEND_FUNCTION\nFUNCTION_BLOCK \"EmergencyStop\"\nBEGIN\nEND_FUNCTION_BLOCK";
+        var declared = PlcSourceFiles.ExtractDeclaredNames(multi);
+        Assert.Equal(new[] { "FC_One", "EmergencyStop" }, declared);
+
+        // SourcePlacement 支持 /* */ 块注释、Type 字段名与 $$ 转义符
+        string validPlacement = "/* header comment */\nFUNCTION_BLOCK \"FB_Recipe\"\nVAR\n  Type : Int;\n  Tag : String := 'a$$';\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK";
+        var placement = SourcePlacement.Create("SCL", validPlacement, false, true, "Sandbox");
+        Assert.Equal("FB_Recipe", placement.Name);
+
+        // DB 保持性与初始值覆写风险检测
+        using var temp = new Scratch();
+        string baseDir = Path.Combine(temp.Root, "base");
+        string candDir = Path.Combine(temp.Root, "cand");
+        Directory.CreateDirectory(baseDir);
+        Directory.CreateDirectory(candDir);
+        File.WriteAllText(Path.Combine(baseDir, "RecipeDB.xml"),
+            "<Document><Engineering version='V16'/><SW.Blocks.GlobalDB ID='0'><AttributeList><Name>RecipeDB</Name><Interface><Sections xmlns='http://www.siemens.com/automation/Openness/SW/Interface/v4'><Section Name='Static'><Member Name='Setpoint' Datatype='Real' Remanence='Retain'><StartValue>10.0</StartValue></Member></Section></Sections></Interface></AttributeList></SW.Blocks.GlobalDB></Document>");
+        File.WriteAllText(Path.Combine(candDir, "RecipeDB.xml"),
+            "<Document><Engineering version='V16'/><SW.Blocks.GlobalDB ID='0'><AttributeList><Name>RecipeDB</Name><Interface><Sections xmlns='http://www.siemens.com/automation/Openness/SW/Interface/v4'><Section Name='Static'><Member Name='Setpoint' Datatype='Int' Remanence='NonRetain'><StartValue>20</StartValue></Member></Section></Sections></Interface></AttributeList></SW.Blocks.GlobalDB></Document>");
+
+        var risk = SafetyGuard.AnalyzeDbReinitRisk(baseDir, candDir);
+        Assert.NotNull(risk);
+        var riskJson = JsonSerializer.SerializeToElement(risk!, JsonDefaults.Options);
+        Assert.True(riskJson.GetProperty("detected").GetBoolean());
+        Assert.Equal(1, riskJson.GetProperty("affectedDbCount").GetInt32());
+        Assert.Equal("high", riskJson.GetProperty("dbs")[0].GetProperty("riskLevel").GetString());
+
+        // NativeInputStream 超过单行字节上限应抛出 InvalidDataException
+        var stream = new NativeInputStream(new MemoryStream(new byte[128]), () => { }, maxLineBytes: 64);
+        Assert.Throws<InvalidDataException>(() => stream.Read(new byte[128], 0, 128));
+    }
+
+    [Fact]
+    public void DbReinitRiskDetectsDbSourceFileAndFieldReorderingAndSkipsNonDb()
+    {
+        using var temp = new Scratch();
+        string baseDir = Path.Combine(temp.Root, "base");
+        string candDbDir = Path.Combine(temp.Root, "cand-db");
+        string candFcDir = Path.Combine(temp.Root, "cand-fc");
+        Directory.CreateDirectory(baseDir);
+        Directory.CreateDirectory(candDbDir);
+        Directory.CreateDirectory(candFcDir);
+
+        File.WriteAllText(Path.Combine(baseDir, "RecipeDB.xml"),
+            "<Document><Engineering version='V16'/><SW.Blocks.GlobalDB ID='0'><AttributeList><Name>RecipeDB</Name><Interface><Sections xmlns='http://www.siemens.com/automation/Openness/SW/Interface/v4'><Section Name='Static'><Member Name='Speed' Datatype='Real' Remanence='Retain'><StartValue>50.0</StartValue></Member><Member Name='Torque' Datatype='Real' Remanence='Retain'><StartValue>10.0</StartValue></Member></Section></Sections></Interface></AttributeList></SW.Blocks.GlobalDB></Document>");
+
+        // 1. 候选为 .db 源码且仅调换了两个字段顺序 + 修改初始值，必须检出 reordered 与 startValue 风险
+        File.WriteAllText(Path.Combine(candDbDir, "payload.db"),
+            "DATA_BLOCK \"RecipeDB\"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\nVAR RETAIN\n  Torque : Real := 10.0;\n  Speed : Real := 60.0;\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n");
+
+        var risk = SafetyGuard.AnalyzeDbReinitRisk(baseDir, candDbDir);
+        Assert.NotNull(risk);
+        var riskJson = JsonSerializer.SerializeToElement(risk!, JsonDefaults.Options);
+        Assert.True(riskJson.GetProperty("detected").GetBoolean());
+        var db = riskJson.GetProperty("dbs")[0];
+        Assert.Equal("RecipeDB", db.GetProperty("dbName").GetString());
+        Assert.Equal("high", db.GetProperty("riskLevel").GetString());
+        Assert.True(db.GetProperty("layoutChangeCount").GetInt32() >= 1);
+        Assert.Contains(db.GetProperty("layoutChanges").EnumerateArray(),
+            c => c.GetProperty("change").GetString() == "reordered");
+        Assert.Equal(1, db.GetProperty("startValueChangeCount").GetInt32());
+
+        // 2. 候选不含任何 DB 时，必须零开销直接返回 null
+        File.WriteAllText(Path.Combine(candFcDir, "payload.scl"), "FUNCTION \"FC_Pure\" : Void\nBEGIN\nEND_FUNCTION\n");
+        Assert.Null(SafetyGuard.AnalyzeDbReinitRisk(baseDir, candFcDir));
     }
 }

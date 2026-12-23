@@ -64,8 +64,14 @@ namespace SiemensMCPServer
         public int MaxOwnedResources { get; set; } = 32;
         [Category("5. Request limits (host restart)"), DisplayName("Maximum processes per owned tree"), Description("1..256, default 64. Windows Job limit includes each supervisor and its descendants. Applies to new process trees; lowering it never terminates existing ones.")]
         public int MaxProcessTreeSize { get; set; } = 64;
+#if V16_COMBINED
+        // V16 headless Portal and WinCC are children of this Job. This is a limit, not a reservation.
+        [Category("5. Request limits (host restart)"), DisplayName("Owned process Job memory (MiB)"), Description("64..16384, V16 default 12288. Includes Portal instances started by this session.")]
+        public int MaxOwnedJobMemoryMiB { get; set; } = 12288;
+#else
         [Category("5. Request limits (host restart)"), DisplayName("Owned process Job memory (MiB)"), Description("64..16384, default 1024. Bounds total committed memory of a new direct native host and inherited pure workers; never includes an externally opened TIA process.")]
         public int MaxOwnedJobMemoryMiB { get; set; } = 1024;
+#endif
         [Category("5. Request limits (host restart)"), DisplayName("MCP stdio EOF drain seconds"), Description("1..600, default 15. Grace for an owned child to finish after client EOF. A timeout closes the supervisor's private tree and retains uncertainty; it never proves a native write rolled back.")]
         public int StdioDrainTimeoutSeconds { get; set; } = 15;
         [Category("5. Request limits (host restart)"), DisplayName("Queued native requests"), Description("1..1000. Overflow is rejected before dispatch.")]
@@ -313,16 +319,38 @@ namespace SiemensMCPServer
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
         internal string FilePath { get; }
         private volatile bool observedFile;
+        private readonly object cacheLock = new object();
+        private SafeguardSnapshot? cachedSnapshot;
+        private DateTime cachedLastWriteUtc;
+        private long cachedLength = -1;
         internal SafeguardStore(string? path = null) { FilePath = Path.GetFullPath(path ?? DefaultPath); }
+        private void InvalidateCache()
+        {
+            lock (cacheLock) { cachedSnapshot = null; cachedLength = -1; cachedLastWriteUtc = default; }
+        }
         internal SafeguardSnapshot Load()
         {
             if (!File.Exists(FilePath)) {
+                InvalidateCache();
                 if (observedFile) throw new InvalidDataException("Safeguards file disappeared. Restore it or restart after reviewing the policy.");
                 return new SafeguardSnapshot();
             }
             observedFile = true;
-            if (new FileInfo(FilePath).Length > 65536 || (File.GetAttributes(FilePath) & FileAttributes.ReparsePoint) != 0)
+            var info = new FileInfo(FilePath);
+            if (info.Length > 65536 || (info.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("Safeguards file is linked or too large.");
+            DateTime mtimeUtc = info.LastWriteTimeUtc;
+            long length = info.Length;
+            // 对写入超过 2 秒的稳定策略文件命中内存缓存，避免高频遍历时反复同步读盘、解析 JSON 与重编译正则；
+            // 对 2 秒内的热修改窗口直读，防止同毫秒同长度覆盖产生脏缓存。
+            if (DateTime.UtcNow - mtimeUtc >= TimeSpan.FromSeconds(2))
+            {
+                lock (cacheLock)
+                {
+                    if (cachedSnapshot != null && cachedLastWriteUtc == mtimeUtc && cachedLength == length)
+                        return cachedSnapshot;
+                }
+            }
             byte[] bytes = File.ReadAllBytes(FilePath);
             if (bytes.Length > 65536) throw new InvalidDataException("Safeguards file is too large.");
             using (var doc = JsonDocument.Parse(bytes)) {
@@ -330,7 +358,15 @@ namespace SiemensMCPServer
                     throw new InvalidDataException("Safeguards must contain one object with unique properties.");
             }
             var settings = JsonSerializer.Deserialize<SafeguardSettings>(bytes, Json) ?? throw new InvalidDataException("Missing safeguards settings.");
-            settings.Validate(); return new SafeguardSnapshot { Settings = settings, Hash = Hash(bytes) };
+            settings.Validate();
+            var snapshot = new SafeguardSnapshot { Settings = settings, Hash = Hash(bytes) };
+            lock (cacheLock)
+            {
+                cachedSnapshot = snapshot;
+                cachedLastWriteUtc = mtimeUtc;
+                cachedLength = bytes.LongLength;
+            }
+            return snapshot;
         }
         internal SafeguardSettings Current() => Load().Settings;
         internal SafeguardSnapshot Save(SafeguardSettings settings, string expectedHash)
@@ -340,6 +376,7 @@ namespace SiemensMCPServer
                 bool owned; try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
                 if (!owned) throw new IOException("Another Safeguards editor is saving. Reload and try again.");
                 try {
+                    InvalidateCache();
                     if (Load().Hash != expectedHash) throw new IOException("Safeguards changed in another editor. Reload before saving; your edits have not overwritten them.");
                     Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
                     string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -347,7 +384,9 @@ namespace SiemensMCPServer
                         File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(settings, Json));
                         if (File.Exists(FilePath)) File.Replace(temp, FilePath, FilePath + ".previous"); else File.Move(temp, FilePath);
                     } finally { if (File.Exists(temp)) File.Delete(temp); }
-                    observedFile = true; return Load();
+                    observedFile = true;
+                    InvalidateCache();
+                    return Load();
                 } finally { mutex.ReleaseMutex(); }
             }
         }

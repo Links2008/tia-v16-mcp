@@ -1,7 +1,8 @@
 ﻿param(
     [ValidateSet('Combined', 'Native')][string]$Mode = 'Combined',
     [string]$Destination = '', [string]$Dotnet = 'dotnet',
-    [string]$Python = 'python', [string]$InstallRoot = ''
+    [string]$Python = 'python', [string]$InstallRoot = '',
+    [string]$PluginVersion = '1.0.1', [string]$PluginZip = ''
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -42,7 +43,14 @@ $fixtures = New-Item -ItemType Directory -Path (Join-Path $extras.FullName 'fixt
 Copy-Item -LiteralPath "$scripts\fixtures\v16\crossrefs" -Destination $fixtures.FullName -Recurse
 Copy-Item -LiteralPath "$scripts\verify_v16_plcsim.py","$scripts\v16_simulation_fixture.ps1" -Destination $extras.FullName
 Copy-Item -LiteralPath "$scripts\fixtures\v16\simulation" -Destination $fixtures.FullName -Recurse
-$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = '1.0'; mode = 'Combined'; defaultProfile = 'Offline'; profiles = @('Offline','Native'); targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
+$isCombined = ($Mode -eq 'Combined')
+$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = $PluginVersion; mode = $Mode; defaultProfile = $(if ($isCombined) { 'Offline' } else { 'Native' }); profiles = $(if ($isCombined) { @('Offline','Native') } else { @('Native') }); targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
 [IO.File]::WriteAllText((Join-Path $Destination 'v16-build.json'), ($info | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-Write-Output ('构建完成：' + $Destination)
+& (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:library /optimize+ ("/out:" + (Join-Path $Destination 'V16PluginHost.dll')) (Join-Path $repoRoot 'plugin-v16\V16PluginHost.cs')
+if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Windows PowerShell plugin adapter.' }
+$pluginArgs = @($Destination, $PluginVersion)
+if ($PluginZip) { $pluginArgs += @('--zip', [IO.Path]::GetFullPath($PluginZip)) }
+& $pythonCommand (Join-Path $repoRoot 'scripts\package_v16_plugin.py') @pluginArgs
+if ($LASTEXITCODE -ne 0) { throw 'V16 插件打包失败。' }
+Write-Output ('插件构建完成：' + $Destination)
 Write-Output '此结果仅代表代码构建完成，原生工程编译需另行验收。'

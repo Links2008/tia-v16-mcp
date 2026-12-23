@@ -32,6 +32,44 @@ namespace SiemensMCPServer.Extensions
             return json;
         }
     }
+
+    /// <summary>
+    /// 基于 64 KiB 分块读取的扩展帧行读取器：替代逐字符 reader.Read()，同时保留剩余字符供多请求连接复用并严格限制 32 MiB 帧上限。
+    /// </summary>
+    internal sealed class ExtensionLineReader
+    {
+        private readonly TextReader reader;
+        private readonly char[] buffer = new char[65536];
+        private int pos;
+        private int len;
+
+        public ExtensionLineReader(TextReader reader) { this.reader = reader; }
+
+        public string? ReadLine()
+        {
+            var line = new StringBuilder();
+            while (true)
+            {
+                if (pos >= len)
+                {
+                    len = reader.Read(buffer, 0, buffer.Length);
+                    pos = 0;
+                    if (len == 0) return line.Length == 0 ? null : line.ToString();
+                }
+                int nl = Array.IndexOf(buffer, '\n', pos, len - pos);
+                int chunk = nl >= 0 ? nl - pos : len - pos;
+                if (line.Length + chunk > ExtensionWire.MaxFrame)
+                    throw new InvalidDataException("Extension frame exceeds 32 MiB.");
+                if (chunk > 0) line.Append(buffer, pos, chunk);
+                if (nl >= 0)
+                {
+                    pos = nl + 1;
+                    return line.ToString();
+                }
+                pos = len;
+            }
+        }
+    }
     internal sealed class ExtensionOperation
     {
         public string Name { get; set; } = "";

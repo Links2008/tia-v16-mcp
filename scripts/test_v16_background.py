@@ -16,7 +16,13 @@ parser.add_argument('output', type=Path)
 parser.add_argument('cases', nargs='+')
 parser.add_argument('--preflight', action='store_true', help='Use read-only stdio, no TIA launch or attachment. Pass the directory containing the five archive readbacks.')
 parser.add_argument('--readbacks', type=Path)
+parser.add_argument('--phase-e-archives', type=Path, help='Retrieve and validate trusted Phase E test archives (<case>.zap16) in new copies.')
+parser.add_argument('--job-memory-mib', type=int, default=4096, help='Per-run memory budget for the native test process tree.')
 args = parser.parse_args()
+if args.phase_e_archives and args.preflight:
+    parser.error('The read-only preflight cannot open a test archive')
+if not 1024 <= args.job_memory_mib <= 16384:
+    parser.error('Select 1024..16384 MiB for the test job')
 package = args.package.resolve()
 output = args.output.resolve()
 output.mkdir(parents=True, exist_ok=False)
@@ -41,7 +47,7 @@ class Client:
         self.inbox = queue.Queue()
         self.sequence = 0
         settings = folder / 'settings.json'
-        settings.write_text(json.dumps({'maxOwnedJobMemoryMiB': 4096}), encoding='utf-8')
+        settings.write_text(json.dumps({'maxOwnedJobMemoryMiB': args.job_memory_mib}), encoding='utf-8')
         self.process = subprocess.Popen(
             [str(package / 'server/SiemensMCPServer.Mcp.exe'), '--tia-version=V16', *([] if args.preflight else ['--allow-writes']),
              f'--artifact-root={folder}', f'--settings-file={settings}'],
@@ -286,10 +292,108 @@ def preflight():
         client.close()
 
 
+def verify_phase_e_archive(client, case):
+    """Check saved Phase E fixtures in isolated V16 instances without downloading."""
+    archive = (args.phase_e_archives / (case + '.zap16')).resolve(strict=True)
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    session = client.call('tia_retrieve_offline_project', archivePath=str(archive), expectedSha256=digest)
+    assert session['nativeApplicationLaunchedByThisSession'] and session['processId'] not in foreground
+    path = session['projectPath']
+    assert Path(path).resolve().is_relative_to(client.folder)
+    client.call('tia_reopen_project', expectedProjectPath=path)
+    expected = {'Word': ('UInt', '%MW10'), 'Real': ('Real', '%MD20'), 'Bool': ('Bool', '%M24.1'),
+                'Int': ('Int', '%MW26'), 'DInt': ('DInt', '%MD28'), 'UInt': ('UInt', '%MW32'),
+                'UDInt': ('UDInt', '%MD34'), 'Byte': ('USInt', '%MB38'), 'SInt': ('SInt', '%MB39'),
+                'USInt': ('USInt', '%MB40'), 'DWord': ('UDInt', '%MD42'), 'Time': ('DInt', '%MD46'),
+                'Date': ('UInt', '%MW50'), 'Char': ('USInt', '%MB52')}
+    if case.startswith('S7'):
+        plc, = client.call('plc_list_targets')['plcs']
+        assert plc['onlineState'] == 'Offline'
+        target = {'plcId': plc['plcId']}
+        hw = client.call('tia_configure_hardware_advanced', action='inspect_hardware_advanced',
+                         argumentsJson='{}', dryRun=True)
+        assert hw['simulationDuringBlockCompilationEnabled']
+        if case == 'S71200':
+            hsc = next(i for i in hw['devices'][0]['items'] if i['name'] == 'HSC_1')
+            assert hsc['addresses'][0]['startAddress'] == 900
+        info = client.call('plc_manage_blocks', **target, action='inspect_supervisions',
+                           argumentsJson='{}', dryRun=True)
+        assert not info['truncated'] and not info['supervisionReadFailures']
+        limited = client.call('plc_manage_blocks', **target, action='inspect_supervisions',
+                              argumentsJson='{"maxBlocks":1}', dryRun=True)
+        assert limited['truncated'] and limited['blockCount'] == 1 and limited.get('totalSupervisions') is None
+        by_name = {b['name']: b for b in info['blocks']}
+        fb = by_name['BlankFB']
+        assert (fb['headerAuthor'], fb['headerFamily'], fb['headerVersion']) == ('Review', 'Demo', '1.2')
+        for i in range(40, 47):
+            assert by_name[f'TestFBD{i}']['language'] == 'FBD'
+            assert by_name[f'ConvertedFB{i}']['language'] == 'SCL'
+        assert by_name['TestLAD50']['language'] == 'LAD'
+        export = client.call('plc_manage_blocks', **target, action='export_all_sources',
+                             argumentsJson='{"includeCombinedText":true}', dryRun=True)
+        assert not export['truncated'] and not export['combinedSourceTruncated']
+        for item in export['exported']:
+            file = Path(item['file']).resolve(strict=True)
+            assert file.is_relative_to(client.folder)
+            content = file.read_bytes()
+            assert len(content) == item['bytes'] and hashlib.sha256(content).hexdigest() == item['sha256']
+        limited = client.call('plc_manage_blocks', **target, action='export_all_sources',
+                              argumentsJson='{"maxBlocks":1}', dryRun=True)
+        assert limited['truncated'] and limited['exportedCount'] == 1
+        sources = export['combinedSource']
+        assert ':= 99;' in sources and 'INT_TO_REAL' in sources.upper()
+        tags = client.call('plc_read_resource', **target, path='p:TagTableGroup/p:TagTables/n:MainTable')['xml']
+        for tag in ET.fromstring(tags).findall('.//SW.Tags.PlcTag'):
+            dt = tag.findtext('AttributeList/DataTypeName')
+            _, address = expected.pop(dt)
+            assert tag.findtext('AttributeList/Name') == 'Probe' + dt
+            assert tag.findtext('AttributeList/LogicalAddress') == address
+        assert not expected
+    else:
+        hmi, = session['hmis']
+        target = {'hmiId': hmi['hmiId']}
+        panel = client.call('hmi_read_classic_resource', **target, path='p:ScreenFolder/p:Screens/n:PanelTest')
+        screen = ET.fromstring(panel['xml'])
+        assert len(screen.findall(".//*[@CompositionName='ScreenItems']")) == 4
+        assert screen.findtext('.//Hmi.Screen.IOField//Tag/Name') == 'MCP_TestValue'
+        info = client.call('hmi_inspect_and_manage', **target, action='inspect_overview', argumentsJson='{}')
+        assert '1 s' in info['cycles']
+        if case == 'BasicLinked':
+            assert 'BenchLink' in info['connections']
+            xml = client.call('hmi_read_classic_resource', **target,
+                              path='p:TagFolder/p:TagTables/n:PanelProbe')['xml']
+            tags = ET.fromstring(xml).findall('.//Hmi.Tag.Tag')
+            for tag in tags:
+                dt = tag.findtext('LinkList/DataType/Name')
+                hmi_type, address = expected.pop(dt)
+                assert tag.findtext('AttributeList/Name') == 'Probe' + dt
+                assert tag.findtext('AttributeList/LogicalAddress') == address
+                assert tag.findtext('LinkList/HmiDataType/Name') == hmi_type
+                assert tag.findtext('LinkList/Connection/Name') == 'BenchLink'
+                assert tag.findtext('AttributeList/Coding') == ('IEEE754Float' if dt == 'Real' else 'Binary')
+            assert not expected
+        cycle = client.call('hmi_inspect_and_manage', **target, action='export_resource',
+                            argumentsJson=json.dumps({'kind': 'cycle', 'name': '1 s'}))
+        assert ET.fromstring(cycle['xml']).findtext('.//AttributeList/Name') == '1 s'
+    result = compile_software(client, target)
+    assert result['state'] == 'Success' and not result['warnings']
+    assert result['saveRequiredBeforeDetach'] == result['projectModified']
+    assert result['projectPath'] == path and not result['projectSaved']
+    assert client.call('tia_save_project', expectedProjectPath=path)['projectSaved']
+    assert not client.call('tia_get_status')['projectModified']
+    detached = client.call('tia_detach')
+    assert detached['nativeApplicationClosed'] and not detached['attached']
+    assert session['processId'] not in foreground
+    assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
+    print(case, 'archive verified', digest, flush=True)
+
+
 def verify(case):
     client = Client(output / case)
     try:
         client.start()
+        if args.phase_e_archives:
+            return verify_phase_e_archive(client, case)
         session = client.call('tia_create_offline_project', projectName='MCP_' + case,
                               typeIdentifier='OrderNumber:' + devices[case])
         assert session['nativeApplicationLaunchedByThisSession']
@@ -320,7 +424,7 @@ def verify(case):
         client.close()
 
 
-if not set(args.cases) <= devices.keys():
+if not set(args.cases) <= (set(devices) | ({'BasicLinked'} if args.phase_e_archives else set())):
     parser.error('Unknown device case')
 if args.preflight:
     preflight()

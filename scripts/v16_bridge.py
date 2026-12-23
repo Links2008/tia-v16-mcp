@@ -16,11 +16,21 @@ LIMIT = 10 * 1024 * 1024
 NAME = "tia-v16-bridge"
 OFFLINE = {"siemens_offline_catalog", "siemens_offline_describe", "siemens_offline_analyze"}
 NATIVE = {"tia_read_extension"}
-READS = {"tia_list_processes", "tia_attach", "tia_detach", "tia_get_status", "plc_list_targets",
-         "tia_read_device_hardware", "plc_read_object", "plc_read_resource", "hmi_read_object",
-         "hmi_read_classic_resource"}
-LOCAL = {"plc": {"static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "inspect_lad_v16", "inspect_source"},
-         "comfort": {"inspect_screen_drawing", "analyze_hmi_references", "validate_hmi_bindings"}}
+READS = {"tia_list_versions", "tia_get_api_capabilities", "tia_list_extensions", "tia_list_processes",
+         "tia_attach", "tia_detach", "tia_get_status", "tia_find_module_types", "plc_list_targets",
+         "tia_read_device_hardware", "plc_read_object", "plc_read_resource", "plc_inspect_advanced",
+         "plc_catalog", "plc_read_context",
+         "hmi_list_screens", "hmi_list_screen_items", "hmi_read_unified_object", "hmi_list_text_lists",
+         "hmi_read_text_list", "hmi_read_object", "hmi_read_classic_resource", "hmi_inspect_and_manage"}
+LOCAL = {"plc": {"static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16",
+                 "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16",
+                 "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16",
+                 "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16",
+                 "inspect_lad_v16", "inspect_source", "trace_lad_v16", "diagnose_lad_v16", "change_impact_lad_v16"},
+         "comfort": {"inspect_template_v16", "inspect_screen_drawing", "inspect_screen_items",
+                     "inspect_screen_texts", "inspect_screen_layout", "inspect_behaviors",
+                     "inspect_references", "inspect_xml", "analyze_script_triggers",
+                     "analyze_hmi_references", "validate_hmi_bindings", "reference_impact"}}
 
 
 def endpoint(address):
@@ -120,22 +130,32 @@ def encode(obj):
 
 def allowed(request, tools):
     if "result" in request or "error" in request:
-        return False
+        return False, -32600, "Invalid JSON-RPC request frame."
     method = request.get("method")
     if method in {"initialize", "notifications/initialized", "notifications/cancelled", "ping", "tools/list"}:
-        return True
+        return True, 0, ""
     if method != "tools/call":
-        return False
+        return False, -32601, "Blocked by V16 bridge policy."
     if "id" not in request:
-        return False
-    params = request.get("params", {})
+        return False, -32600, "tools/call requires an id."
+    params = request.get("params")
+    if not isinstance(params, dict):
+        return False, -32602, "params must be a JSON object."
     name = params.get("name")
-    if name not in tools:
-        return False
+    if not isinstance(name, str) or name not in tools:
+        return False, -32601, "Blocked by V16 bridge policy."
     if name != "tia_read_extension":
-        return True
-    args = params.get("arguments", {})
-    return args.get("operation") in LOCAL.get(args.get("module"), set())
+        return True, 0, ""
+    args = params.get("arguments")
+    if not isinstance(args, dict):
+        return False, -32602, "arguments must be a JSON object."
+    module = args.get("module")
+    operation = args.get("operation")
+    if not isinstance(module, str) or not isinstance(operation, str):
+        return False, -32602, "module and operation must be strings."
+    if operation in LOCAL.get(module, set()):
+        return True, 0, ""
+    return False, -32601, "Blocked by V16 bridge policy."
 
 
 def dispatch(sock, args):
@@ -178,8 +198,17 @@ def dispatch(sock, args):
                 if method == "initialize" and "result" in packet:
                     result = packet["result"]
                     result["capabilities"] = {"tools": {}}
-                    result["instructions"] = "Read-only TLS bridge. Only listed tools are available. For native static analysis use tia_read_extension with module plc and operation static_cross_references_v16 or xref_session_v16 (sharded index for large projects)."
-                send(packet)
+                    result["instructions"] = (
+                        "Read-only TLS bridge (native). Use tia_read_extension with module=plc for static_cross_references_v16, xref_session_v16, production_safety_audit_v16, io_table_audit_v16, baseline_drift_audit_v16, inspect_lad_v16, trace_lad_v16, diagnose_lad_v16, and change_impact_lad_v16."
+                        if native else
+                        "Read-only TLS bridge (offline). Call siemens_offline_catalog, siemens_offline_describe, then siemens_offline_analyze (including production_safety_audit_v16, io_table_audit_v16, baseline_drift_audit_v16, and xref_session_v16)."
+                    )
+                try:
+                    send(packet)
+                except ValueError:
+                    rid_reply = packet.get("id")
+                    if rid_reply is not None:
+                        send({"jsonrpc": "2.0", "id": rid_reply, "error": {"code": -32000, "message": "Response exceeds the 10 MiB TLS bridge frame limit; reduce page size or pass includeInspection=false."}})
         except (OSError, ValueError, TypeError, RecursionError):
             pass
         finally:
@@ -199,9 +228,10 @@ def dispatch(sock, args):
                 rid = packet.get("id")
                 if "id" in packet and type(rid) not in (str, int):
                     raise ValueError("Invalid request ID.")
-                if not allowed(packet, tools):
+                ok, err_code, err_msg = allowed(packet, tools)
+                if not ok:
                     if rid is not None:
-                        send({"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"Blocked by V16 bridge policy."}})
+                        send({"jsonrpc": "2.0", "id": rid, "error": {"code": err_code, "message": err_msg}})
                     continue
                 frame = encode(packet)
                 # 离线宿主单帧硬上限为 8 MiB，在桥接层拦截避免冲断底层子进程 stdio 管道。
@@ -273,6 +303,14 @@ def connect(args):
             authenticate(secure, token(args.token))
             secure.settimeout(args.idle)
             eof = threading.Event()
+            pending_lock = threading.Lock()
+            pending_ids = set()
+
+            def close_transport():
+                try:
+                    secure.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
 
             def outgoing():
                 try:
@@ -282,14 +320,20 @@ def connect(args):
                             if packet is None:
                                 eof.set()
                                 break
+                            rid = packet.get("id")
+                            if rid is not None and "method" in packet:
+                                with pending_lock:
+                                    pending_ids.add(rid)
                             secure.sendall(encode(packet))
                 except (ValueError, OSError):
-                    pass
-                finally:
-                    try:
-                        secure.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
+                    eof.set()
+                    close_transport()
+                    return
+                # 仅在没有未收完的在途响应时立刻关闭连接，避免流水线客户端关闭 stdin 撕毁尾包。
+                with pending_lock:
+                    no_pending = len(pending_ids) == 0
+                if no_pending:
+                    close_transport()
             threading.Thread(target=outgoing,daemon=True).start()
             try:
                 with secure.makefile("rb") as reader:
@@ -299,6 +343,14 @@ def connect(args):
                             break
                         sys.stdout.buffer.write(encode(packet))
                         sys.stdout.buffer.flush()
+                        rid = packet.get("id")
+                        if rid is not None and ("result" in packet or "error" in packet):
+                            with pending_lock:
+                                pending_ids.discard(rid)
+                                done = eof.is_set() and len(pending_ids) == 0
+                            if done:
+                                close_transport()
+                                break
             except OSError:
                 if not eof.is_set():
                     raise

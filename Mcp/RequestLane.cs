@@ -101,7 +101,7 @@ namespace SiemensMCPServer.Mcp
             return item.Completion.Task;
         }
         public Task<object> EnqueueSnapshot(Func<object> operation, CancellationToken token, string operationName)
-            => Enqueue(() => JsonSerializer.SerializeToElement(operation(), JsonDefaults.Options), token, operationName);
+            => Enqueue(() => JsonSerializer.SerializeToElement(operation(), JsonDefaults.WireOptions), token, operationName);
         private void CancelQueued(Item item)
         {
             CancellationTokenRegistration registration;

@@ -142,6 +142,42 @@ namespace SiemensMCPServer
             return Decode(bytes, out _, out _);
         }
 
+        /// <summary>
+        /// 单趟完成严格编码声明校验与无 DTD XML 解析并直接返回 XDocument，避免 SemanticHash 等热路径重复解码与解析 3 次。
+        /// </summary>
+        public static XDocument ReadDocument(byte[] bytes)
+        {
+            var report = new HmiValidationReport { Profile = "siemens.native-xml.encoding", TargetVersion = "" };
+            string text;
+            try { text = Decode(bytes!, out string encoding, out _); report.SourceEncoding = encoding; }
+            catch (NotSupportedException ex) { report.Add("xml.encoding", "unsupported", ex.Message, "XML declaration"); report.RequirePassed(); throw; }
+            catch (Exception ex) when (ex is DecoderFallbackException || ex is InvalidDataException)
+            { report.Add("xml.encoding", "failed", ex.Message, "XML declaration"); report.RequirePassed(); throw; }
+            var declaration = Declaration.Match(text);
+            var field = declaration.Success ? EncodingField.Match(declaration.Value) : Match.Empty;
+            string spelling = field.Success ? field.Groups[2].Value : "";
+            bool utf8 = report.SourceEncoding == "utf-8";
+            if (spelling.Equals("utf8", StringComparison.OrdinalIgnoreCase))
+                report.Add("xml.encoding.native-alias", "failed", "TIA V15.1 rejects the utf8 declaration alias. Use utf-8; parser success and an unchanged baseline do not excuse this failure.", "XML declaration/encoding");
+            else if (spelling.Length != 0 && !(utf8 ? spelling.Equals("utf-8", StringComparison.OrdinalIgnoreCase)
+                : spelling.Equals("utf-16", StringComparison.OrdinalIgnoreCase) || spelling.Equals(report.SourceEncoding, StringComparison.OrdinalIgnoreCase)))
+                report.Add("xml.encoding.bytes", "failed", "XML declaration does not match supported strict UTF-8 or BOM-marked UTF-16 source bytes.", "XML declaration/encoding");
+            else report.Add("xml.encoding", "passed", "Declaration bytes and strict decoding agree; existing valid UTF-16 is preserved.", "XML declaration");
+            report.RequirePassed();
+
+            try
+            {
+                using (var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaximumBytes }))
+                    return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+            }
+            catch (XmlException ex)
+            {
+                report.Add("xml.well-formed", "failed", ex.Message, "line " + ex.LineNumber + ":" + ex.LinePosition);
+                report.RequirePassed();
+                throw;
+            }
+        }
+
         public static byte[] SnapshotBytes(string text)
         {
             var declaration = Declaration.Match(text);

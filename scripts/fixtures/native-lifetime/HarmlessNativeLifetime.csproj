@@ -5,10 +5,11 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../Mcp/NativeLifecycleDiagnostics.cs" Link="NativeLifecycleDiagnostics.cs" />
     <Compile Include="../../../Mcp/NativeHostLifetime.cs" Link="NativeHostLifetime.cs" />
     <Compile Include="../../../Mcp/NativeInputStream.cs" Link="NativeInputStream.cs" />
     <Compile Include="../../../Mcp/OwnedWorkerJob.cs" Link="OwnedWorkerJob.cs" />
     <Compile Include="../../../Mcp/NativeWorkAdmission.cs" Link="NativeWorkAdmission.cs" />
-    <PackageReference Include="System.Text.Json" Version="10.0.10" />
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>

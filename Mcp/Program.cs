@@ -14,6 +14,9 @@ namespace SiemensMCPServer.Mcp
         public static Task<int> Main(string[] args)
         {
 #if V16_COMBINED
+            // Plugin hosts read diagnostics as UTF-8 even on localized Windows installations.
+            if (Console.IsErrorRedirected)
+                Console.SetError(new StreamWriter(Console.OpenStandardError(), new System.Text.UTF8Encoding(false)) { AutoFlush = true });
             // Choose the closed profile before constructing any Openness runtime or extension manager.
             if (args.Length == 0 || args.Length == 1 && args[0] == "--offline")
                 return SiemensMCPServer.Offline.Program.Main(Array.Empty<string>());
@@ -87,9 +90,8 @@ namespace SiemensMCPServer.Mcp
                     finally { ProgressHeartbeat.Requested.Value = previous; }
                 }).AddListToolsFilter(next => async (request, token) => {
                     var result = await next(request, token).ConfigureAwait(false);
-                    // These tool definitions are fixed for this owning server lifetime.
-                    // Caller-private hints never cache engineering results or approvals.
-                    result.TimeToLive = TimeSpan.FromSeconds(5);
+                    // 工具清单在当前进程生命周期内保持不变，提升缓存 TTL 避免客户端每 5 秒重复拉取完整工具表。
+                    result.TimeToLive = TimeSpan.FromMinutes(5);
                     result.CacheScope = ModelContextProtocol.Protocol.CacheScope.Private;
                     return result;
                 })).WithStreamServerTransport(new NativeInputStream(Console.OpenStandardInput(65536), () => {

@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 WORKFLOWS = ('edit-hmi-text','edit-siemens-plc','inspect-libraries','inspect-project-texts')
-DIRECT = ('This direct Siemens host exposes the engineering tools named below. Discover their live schemas and keep the same owning stdio session through completion or reconciliation. Attach only to an explicit TIA PID/project and select the exact target. Guides never authorize writes. Apply a matching reviewed candidate once; compile and save are separate. Use `tia_detach` only after completion or reconciliation. Detach/EOF never saves, closes or kills user TIA. If a native reply is uncertain, retain its artifacts and attachment claim, inspect native state and do not replay or switch sessions to bypass it.')
+DIRECT = ('This direct Siemens host exposes the engineering tools named below. Discover their live schemas and keep the same owning stdio session through completion or reconciliation. Attach only to an explicit TIA PID/project and select the exact target. F-CPU safety blocks (F_LAD/F_FBD/F_DB/F_STL) and ReadOnlyProjectPaths are hard write-protected. Guides never authorize writes. Apply a matching reviewed candidate once; compile and save are separate. Use `tia_detach` only after completion or reconciliation. Detach/EOF never saves, closes or kills user TIA. If a native reply is uncertain, retain its artifacts and attachment claim, inspect native state and do not replay or switch sessions to bypass it.')
 LINK = re.compile(r'\]\(([^)]+\.md(?:#[^)]*)?)\)')
 
 
@@ -42,7 +42,7 @@ def build(repo, destination):
         seen.add(name)
         text=source.read_text(encoding='utf-8-sig')
         if name=='NATIVE-DIRECT.md': text=text.replace('[LICENSE](../LICENSE)','MIT license is included at the package root.')
-        text=text.replace('The MCP server has 51 tools.','The native direct candidate declares 60 tools (56 engineering/lifecycle and four guidance/doctor tools). Handover and scenario tools explicitly report unsupported on backends without their required adapters.')
+        text=text.replace('The MCP server has 51 tools.','The V16 native direct host declares 79 tools (including V16 background project lifecycle, hardware/PROFINET configuration, CAx AML sync, advanced PLC inspection, WatchTable generation, PLC alarm/text-list XLSX sync, OPC UA server interfaces & nodeset export, Technology Objects & parameters, Software Units, enterprise library governance, Compare/VCI, controlled online compare & PLCSIM-only download, high-velocity PLC authoring primitives [plc_catalog, plc_read_context, plc_compile_fast, plc_batch_generate_sources, plc_patch_and_batch_tags], and four guidance readers). Handover and scenario tools are restricted to the Mock backend.')
         if name=='CLASSIC-TEXT-LIST-WORKFLOW.md':
             text=re.sub(r'In the standalone gateway,.*?`tia_list_extensions` advertises', 'Inspect the direct live tool schemas. `tia_list_extensions` advertises',text,count=1)
         if name=='CONCURRENCY.md':

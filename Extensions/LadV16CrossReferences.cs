@@ -71,8 +71,16 @@ namespace SiemensMCPServer.Extensions
                     language = Language, scope = Scope, symbol = Symbol, access = Access, detail = Detail, address = Address };
         }
 
+        internal sealed class InterfaceMemberInfo
+        {
+            public string Section { get; set; } = "";
+            public string Name { get; set; } = "";
+            public string DataType { get; set; } = "";
+            public string Remanence { get; set; } = "";
+        }
+
         /// <summary>
-        /// 单个 SimaticML V16 导出资源的完整解析产物，用于无重复解析地增量建索引。
+        /// 单个 SimaticML V16 导出资源的完整解析产物，用于无重复解析地增量建索引与生产级运行期审计。
         /// </summary>
         internal sealed class ParsedResource
         {
@@ -81,11 +89,26 @@ namespace SiemensMCPServer.Extensions
             public string Sha256 { get; set; } = "";
             public string Kind { get; set; } = "";
             public string BlockName { get; set; } = "";
+            public string BlockNumber { get; set; } = "";
+            public string MemoryLayout { get; set; } = "";
+            public string SecondaryType { get; set; } = "";
+            public string InstanceOfName { get; set; } = "";
+            public int MemoryReserve { get; set; } = -1;
             public int XmlChars { get; set; }
             public bool IsHmi { get; set; }
+            public bool IsSafety { get; set; }
             public HmiResourceInput? HmiInput { get; set; }
             public List<XrefRow> PlcRows { get; } = new List<XrefRow>();
             public List<(string plc, string name, string address)> Declarations { get; } = new List<(string, string, string)>();
+            public List<(string plc, string name, string address, string dataType)> TagDeclarations { get; } = new List<(string, string, string, string)>();
+            public List<InterfaceMemberInfo> InterfaceMembers { get; } = new List<InterfaceMemberInfo>();
+            public List<string> EdgeBitLocalSymbols { get; } = new List<string>();
+            public List<string> RealEqLocations { get; } = new List<string>();
+            public List<string> SclBodies { get; } = new List<string>();
+            public List<string> UntitledNetworkIds { get; } = new List<string>();
+            public List<string> AbsoluteAddresses { get; } = new List<string>();
+            public List<string> GraphDeadSteps { get; } = new List<string>();
+            public HashSet<string> HmiExcluded { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public List<string> Limitations { get; } = new List<string>();
         }
 
@@ -126,20 +149,31 @@ namespace SiemensMCPServer.Extensions
             if (pin == "operand" && new[] { "Coil", "SCoil", "RCoil" }.Contains(instruction)) return "write";
             if (pin == "in" && new[] { "Contact", "Coil", "SCoil", "RCoil", "PContact", "NContact" }.Contains(instruction)) return "read";
             if (pin == "out" && new[] { "Contact", "Coil", "SCoil", "RCoil", "PContact", "NContact" }.Contains(instruction)) return "write";
-            if (pin == "bit" && (instruction == "PContact" || instruction == "NContact" || instruction == "PBox" || instruction == "NBox")) return "readWrite";
+            if (pin == "bit" && (instruction == "PContact" || instruction == "NContact" || instruction == "PBox" || instruction == "NBox" || instruction == "P_TRIG" || instruction == "N_TRIG")) return "readWrite";
             if (pin == "operand" && new[] { "Sr", "Rs", "SR", "RS" }.Contains(instruction)) return "readWrite";
+            if (instruction == "JMP" || instruction == "LBL") return pin == "in" || pin == "pre" ? "read" : "unknown";
             if (new[] { "TON", "TOF", "TP", "TONR" }.Contains(instruction))
                 return pin == "IN" || pin == "PT" || pin == "R" ? "read" : pin == "Q" || pin == "ET" ? "write" : "unknown";
             if (new[] { "CTU", "CTD", "CTUD" }.Contains(instruction))
                 return pin == "CU" || pin == "CD" || pin == "R" || pin == "LD" || pin == "PV" ? "read" : pin == "Q" || pin == "QU" || pin == "QD" || pin == "CV" ? "write" : "unknown";
-            if (new[] { "A", "O", "X", "Not", "PBox", "NBox" }.Contains(instruction))
-                return pin == "out" ? "write" : pin == "in" || pin.StartsWith("in", StringComparison.Ordinal) ? "read" : "unknown";
+            if (new[] { "A", "O", "X", "Not", "PBox", "NBox", "P_TRIG", "N_TRIG" }.Contains(instruction))
+                return pin == "out" || pin == "Q" ? "write" : pin == "in" || pin == "CLK" || pin.StartsWith("in", StringComparison.Ordinal) ? "read" : "unknown";
             if (new[] { "RD_LOC_T", "RD_SINFO", "RT_INFO", "TIME_TCK" }.Contains(instruction))
                 return pin == "MODE" || pin == "OB" ? "read" : pin == "OUT" || pin == "TOP_SI" || pin == "START_UP_SI" || pin == "INFO" || pin == "RET_VAL" || pin == "Ret_Val" || pin == "out" ? "write" : "unknown";
-            if (!new[] { "Move", "S_Move", "Convert", "Add", "Mul", "Div", "Sub", "Gt", "Ge", "Lt", "Le", "Eq", "Ne", "R_TRIG", "F_TRIG", "Sr", "Rs", "SR", "RS",
-                "T_CONV", "T_DIFF", "T_ADD", "T_SUB", "Exp", "Sqr", "Sqrt", "Sin", "Cos", "Tan", "Abs", "Neg", "Min", "Max", "Limit", "Sel", "Mux" }.Contains(instruction)) return "unknown";
+            if (new[] { "Normalize", "NORM_X", "SCALE_X" }.Contains(instruction))
+                return pin == "MIN" || pin == "MAX" || pin == "VALUE" || pin == "min" || pin == "max" || pin == "value" ? "read" : pin == "OUT" || pin == "out" ? "write" : "unknown";
+            if (new[] { "MOVE_BLK", "FILL_BLK", "SCATTER", "GATHER", "Serialize", "Deserialize" }.Contains(instruction))
+            {
+                if (pin == "POS" || pin == "DEST_ARRAY" || pin == "SRC_VARIABLE") return instruction == "Deserialize" && pin == "DEST_ARRAY" ? "read" : pin == "POS" ? "readWrite" : "read";
+                if (pin == "OUT" || pin == "out" || pin == "DEST_VARIABLE" || pin == "RET_VAL" || pin == "Ret_Val") return "write";
+                if (pin == "IN" || pin == "in" || pin == "COUNT" || pin == "SRC_ARRAY") return "read";
+                return "unknown";
+            }
+            if (!new[] { "Move", "S_Move", "Convert", "Add", "Mul", "Div", "Sub", "Mod", "Trunc", "Round", "Ceil", "Floor",
+                "SHL", "SHR", "ROL", "ROR", "CALCULATE", "Gt", "Ge", "Lt", "Le", "Eq", "Ne", "R_TRIG", "F_TRIG", "Sr", "Rs", "SR", "RS",
+                "T_CONV", "T_DIFF", "T_ADD", "T_SUB", "Exp", "Sqr", "Sqrt", "SQR", "SQRT", "Sin", "Cos", "Tan", "Abs", "ABS", "Neg", "Min", "Max", "Limit", "Sel", "Mux" }.Contains(instruction)) return "unknown";
             if (pin == "Q" || pin == "q" || pin == "OUT" || pin == "RET_VAL" || pin == "Ret_Val" || pin.StartsWith("out", StringComparison.Ordinal)) return "write";
-            if (pin == "CLK" || pin == "r" || pin == "s" || pin == "r1" || pin == "s1" || pin == "IN" || pin.StartsWith("IN", StringComparison.Ordinal) || pin.StartsWith("in", StringComparison.Ordinal) || pin == "G" || pin == "K" || pin == "MN" || pin == "MX") return "read";
+            if (pin == "CLK" || pin == "N" || pin == "n" || pin == "r" || pin == "s" || pin == "r1" || pin == "s1" || pin == "IN" || pin.StartsWith("IN", StringComparison.Ordinal) || pin.StartsWith("in", StringComparison.Ordinal) || pin == "G" || pin == "K" || pin == "MN" || pin == "MX" || pin == "mn" || pin == "mx") return "read";
             return "unknown";
         }
 
@@ -165,6 +199,105 @@ namespace SiemensMCPServer.Extensions
         };
 
         /// <summary>
+        /// 严格 O(N) 迭代栈 DFS 校验元素总数与嵌套深度，彻底取代 O(N×Depth) 的 Ancestors().Take(65).Count()。
+        /// </summary>
+        internal static void ValidateTreeBounds(XElement root, int maxNodes, int maxDepth, ref int nodeCounter, string errorMessage)
+        {
+            int rootDepth = 0;
+            for (var p = root.Parent; p != null; p = p.Parent) rootDepth++;
+            var stack = new Stack<(XElement El, int Depth)>();
+            stack.Push((root, rootDepth));
+            while (stack.Count > 0)
+            {
+                var (el, depth) = stack.Pop();
+                if (++nodeCounter > maxNodes || depth > maxDepth)
+                    throw new ArgumentException(errorMessage);
+                foreach (var child in el.Elements())
+                    stack.Push((child, depth + 1));
+            }
+        }
+
+        private static bool IsSignificantStElement(XElement x)
+        {
+            string local = x.Name.LocalName;
+            return local != "Blank" && local != "NewLine" && local != "Comment";
+        }
+
+        private static string NextSignificantSiblingText(XElement el)
+        {
+            for (XNode? cur = el.NextNode; cur != null; cur = cur.NextNode)
+            {
+                if (cur is XElement sibling && IsSignificantStElement(sibling))
+                    return Attr(sibling, "Text");
+            }
+            return "";
+        }
+
+        private static string PrevSignificantSiblingText(XElement el)
+        {
+            for (XNode? cur = el.PreviousNode; cur != null; cur = cur.PreviousNode)
+            {
+                if (cur is XElement sibling && IsSignificantStElement(sibling))
+                    return Attr(sibling, "Text");
+            }
+            return "";
+        }
+
+        private static void AppendStructuredText(XElement node, System.Text.StringBuilder sb)
+        {
+            string local = node.Name.LocalName;
+            if (local == "Token") { sb.Append(Attr(node, "Text")); return; }
+            if (local == "Blank") { sb.Append(' '); return; }
+            if (local == "NewLine") { sb.Append('\n'); return; }
+            if (local == "Comment") { sb.Append(' '); return; }
+            if (local == "ConstantValue") { sb.Append(node.Value); return; }
+            if (local == "Address" && !string.IsNullOrWhiteSpace(node.Value)) { sb.Append(node.Value.Trim()); return; }
+            if (local == "Access")
+            {
+                string scope = Attr(node, "Scope");
+                var symEl = node.Elements().FirstOrDefault(e => e.Name.LocalName == "Symbol");
+                if (symEl != null)
+                {
+                    if (scope == "LocalVariable") sb.Append('#');
+                    sb.Append(Symbol(symEl));
+                    return;
+                }
+                if (scope == "Call")
+                {
+                    var ci = node.Elements().FirstOrDefault(e => e.Name.LocalName == "CallInfo");
+                    if (ci != null)
+                    {
+                        var inst = ci.Elements().FirstOrDefault(e => e.Name.LocalName == "Instance");
+                        string instName = Symbol(inst);
+                        if (instName.Length > 0)
+                        {
+                            if (Attr(inst, "Scope") == "LocalVariable") sb.Append('#');
+                            sb.Append(instName);
+                        }
+                        else
+                        {
+                            string cn = Attr(ci, "Name");
+                            if (cn.Length > 0) sb.Append('"').Append(cn).Append('"');
+                        }
+                        foreach (var child in ci.Elements())
+                        {
+                            if (child.Name.LocalName == "Instance") continue;
+                            AppendStructuredText(child, sb);
+                        }
+                        return;
+                    }
+                }
+            }
+            if (local == "Parameter")
+            {
+                string pName = Attr(node, "Name");
+                if (pName.Length > 0) sb.Append(pName);
+            }
+            foreach (var child in node.Elements())
+                AppendStructuredText(child, sb);
+        }
+
+        /// <summary>
         /// 解析单个 V16 SimaticML 资源并提取全部结构化声明、PLC 读写/调用行与受限项。
         /// </summary>
         internal static ParsedResource ParseResource(Resource r, int maxXmlChars, int maxNodes, ref int nodeCounter, string? precomputedSha256 = null)
@@ -175,14 +308,14 @@ namespace SiemensMCPServer.Extensions
             if (doc.Root?.Name != "Document" || (string?)doc.Root.Elements("Engineering").SingleOrDefault()?.Attribute("version") != "V16")
                 throw new ArgumentException("Expected V16 SimaticML.");
             var obj = doc.Root.Elements().Single(x => x.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal) || x.Name.LocalName.StartsWith("Hmi.", StringComparison.Ordinal));
-            foreach (var x in obj.DescendantsAndSelf())
-            {
-                if (++nodeCounter > maxNodes || x.Ancestors().Take(65).Count() > 64)
-                    throw new ArgumentException("Reference analysis XML limits exceeded.");
-            }
+            ValidateTreeBounds(obj, maxNodes, 64, ref nodeCounter, "Reference analysis XML limits exceeded.");
 
             var a = obj.Element("AttributeList");
             string block = a?.Element("Name")?.Value ?? "";
+            int memReserve = -1;
+            string? memReserveRaw = a?.Element("MemoryReserve")?.Value;
+            if (!string.IsNullOrWhiteSpace(memReserveRaw) && int.TryParse(memReserveRaw!.Trim(), out int mr) && mr >= 0)
+                memReserve = mr;
             var parsed = new ParsedResource
             {
                 DeviceId = r.DeviceId,
@@ -190,7 +323,13 @@ namespace SiemensMCPServer.Extensions
                 Sha256 = precomputedSha256 ?? TextListDocument.Hash(r.Xml),
                 Kind = ResourceKind(obj.Name.LocalName),
                 BlockName = block,
-                XmlChars = r.Xml.Length
+                BlockNumber = a?.Element("Number")?.Value?.Trim() ?? "",
+                MemoryLayout = a?.Element("MemoryLayout")?.Value?.Trim() ?? "",
+                SecondaryType = a?.Element("SecondaryType")?.Value?.Trim() ?? "",
+                InstanceOfName = a?.Element("InstanceOfName")?.Value?.Trim() ?? "",
+                MemoryReserve = memReserve,
+                XmlChars = r.Xml.Length,
+                IsSafety = SafetyGuard.IsSafetyXml(doc, out _)
             };
             var localGaps = new HashSet<string>(Names);
 
@@ -222,8 +361,12 @@ namespace SiemensMCPServer.Extensions
                 foreach (var t in obj.Descendants("SW.Tags.PlcTag").Elements("AttributeList"))
                 {
                     string name = t.Element("Name")?.Value ?? "", addr = t.Element("LogicalAddress")?.Value ?? "";
+                    string dataType = t.Element("DataTypeName")?.Value ?? "";
                     parsed.Declarations.Add((r.DeviceId, name, addr));
-                    Plc(name, "declaration", "TAG", "GlobalVariable", address: addr);
+                    parsed.TagDeclarations.Add((r.DeviceId, name, addr, dataType));
+                    if (new[] { "ExternalAccessible", "ExternalVisible" }.Any(k => string.Equals(t.Element(k)?.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase)))
+                        parsed.HmiExcluded.Add(name);
+                    Plc(name, "declaration", "TAG", "GlobalVariable", detail: dataType, address: addr);
                 }
                 parsed.Limitations.AddRange(localGaps);
                 return parsed;
@@ -243,7 +386,7 @@ namespace SiemensMCPServer.Extensions
 
             // 遍历接口成员：代码块（FB/FC/OB）和背景 DB 跳过嵌套多重背景 <Sections> 拷贝，防止单个大型 FB 撑爆行数上限；
             // GlobalDB 与 UDT 仅保留 <Section Name="None"> 的用户字段以维持深层成员 HMI 绑定。
-            void VisitMembers(XElement container, string parentKey, bool inMember)
+            void VisitMembers(XElement container, string parentKey, bool inMember, string currentSection)
             {
                 foreach (var child in container.Elements())
                 {
@@ -251,12 +394,13 @@ namespace SiemensMCPServer.Extensions
                     if (local == "Sections")
                     {
                         if (inMember && !(globalDb || udt)) continue;
-                        VisitMembers(child, parentKey, inMember);
+                        VisitMembers(child, parentKey, inMember, currentSection);
                     }
                     else if (local == "Section")
                     {
-                        if (inMember && Attr(child, "Name") != "None") continue;
-                        VisitMembers(child, parentKey, inMember);
+                        string secName = Attr(child, "Name");
+                        if (inMember && secName != "None") continue;
+                        VisitMembers(child, parentKey, inMember, inMember ? currentSection : secName);
                     }
                     else if (local == "Member")
                     {
@@ -264,16 +408,31 @@ namespace SiemensMCPServer.Extensions
                         string key = parentKey.Length == 0 ? memberName : parentKey + "." + memberName;
                         string type = Attr(child, "Datatype");
                         string qualified = (db || udt ? block + "." : "") + key;
+                        if (globalDb && (parsed.HmiExcluded.Contains(block + "." + parentKey) ||
+                            child.Elements().Where(e => e.Name.LocalName == "AttributeList").Elements().Any(e =>
+                                (Attr(e, "Name") == "ExternalAccessible" || Attr(e, "Name") == "ExternalVisible") &&
+                                string.Equals(e.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase))))
+                            parsed.HmiExcluded.Add(qualified);
                         Plc(qualified, "declaration", "Interface", db ? "GlobalVariable" : udt ? "typeMember" : "LocalVariable", detail: type);
+                        if (!inMember && currentSection.Length > 0)
+                        {
+                            parsed.InterfaceMembers.Add(new InterfaceMemberInfo
+                            {
+                                Section = currentSection,
+                                Name = memberName,
+                                DataType = type,
+                                Remanence = Attr(child, "Remanence")
+                            });
+                        }
                         if (globalDb) parsed.Declarations.Add((r.DeviceId, qualified, ""));
                         if (type.StartsWith("\"", StringComparison.Ordinal) && type.EndsWith("\"", StringComparison.Ordinal))
                             Plc(type.Trim('"'), "typeUse", "Interface", "type", detail: qualified);
                         // 带 Version 属性的系统功能块实例（如 TON_TIME/Program_Alarm）不再展开其内部成员。
-                        if (child.Attribute("Version") == null) VisitMembers(child, key, true);
+                        if (child.Attribute("Version") == null) VisitMembers(child, key, true, currentSection);
                     }
                 }
             }
-            foreach (var iface in a?.Elements("Interface") ?? Array.Empty<XElement>()) VisitMembers(iface, "", false);
+            foreach (var iface in a?.Elements("Interface") ?? Array.Empty<XElement>()) VisitMembers(iface, "", false, "");
 
             var units = obj.Elements("ObjectList").Elements("SW.Blocks.CompileUnit").ToArray();
             if (units.Length == 0 && !db && !udt) localGaps.Add(r.Path + ":no-code");
@@ -282,44 +441,113 @@ namespace SiemensMCPServer.Extensions
                 string id = Attr(unit, "ID");
                 string unitLang = unit.Element("AttributeList")?.Element("ProgrammingLanguage")?.Value ?? blockLang;
                 string flgLang = unitLang == "FBD" ? "FBD" : "LAD";
-                var n = unit.Element("AttributeList")?.Element("NetworkSource")?.Elements().SingleOrDefault();
+                var netSource = unit.Element("AttributeList")?.Element("NetworkSource");
+                if (netSource != null && netSource.HasElements)
+                {
+                    bool hasTitle = unit.Elements("ObjectList")
+                        .Elements("MultilingualText")
+                        .Where(m => (string?)m.Attribute("CompositionName") == "Title")
+                        .Descendants("Text")
+                        .Any(t => !string.IsNullOrWhiteSpace(t.Value));
+                    if (!hasTitle) parsed.UntitledNetworkIds.Add(id.Length > 0 ? id : "?");
+                }
+                var n = netSource?.Elements().SingleOrDefault();
                 if (n == null) continue;
                 XNamespace ns = n.Name.Namespace;
                 if (n.Name == LadV16Document.Flg + "FlgNet")
                 {
-                    var parts = n.Element(ns + "Parts")!.Elements().ToDictionary(e => Attr(e, "UId"));
-                    foreach (var wire in n.Element(ns + "Wires")!.Elements(ns + "Wire"))
+                    var partsEl = n.Element(ns + "Parts");
+                    var wiresEl = n.Element(ns + "Wires");
+                    var parts = new Dictionary<string, XElement>(StringComparer.Ordinal);
+                    if (partsEl != null)
                     {
-                        foreach (var con in wire.Elements(ns + "IdentCon"))
+                        foreach (var el in partsEl.Elements())
                         {
-                            string uid = Attr(con, "UId");
-                            if (!parts.TryGetValue(uid, out var part)) { localGaps.Add(r.Path + ":dangling"); continue; }
-                            var sym = part.Element(ns + "Symbol");
-                            if (sym == null) continue;
-                            foreach (var pin in wire.Elements(ns + "NameCon"))
+                            string pUid = Attr(el, "UId");
+                            if (pUid.Length > 0 && !parts.ContainsKey(pUid)) parts[pUid] = el;
+                            // 检出 LAD/FBD 中 Real/LReal 精确相等比较 Eq
+                            if (el.Name == ns + "Part" && string.Equals(Attr(el, "Name"), "Eq", StringComparison.Ordinal))
                             {
-                                if (!parts.TryGetValue(Attr(pin, "UId"), out var inst)) { localGaps.Add(r.Path + ":dangling"); continue; }
-                                string port = Attr(pin, "Name");
-                                string op, access;
-                                if (inst.Name == ns + "Call")
+                                string srcType = el.Elements(ns + "TemplateValue")
+                                    .FirstOrDefault(tv => Attr(tv, "Name") == "SrcType")?.Value ?? "";
+                                if (string.Equals(srcType, "Real", StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(srcType, "LReal", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    var callInfo = inst.Element(ns + "CallInfo");
-                                    op = Attr(callInfo, "Name");
-                                    if (op.Length == 0) op = Attr(callInfo, "BlockType");
-                                    var param = callInfo?.Elements(ns + "Parameter").FirstOrDefault(p => Attr(p, "Name") == port);
-                                    access = param != null ? CallSectionAccess(Attr(param, "Section")) : port == "en" ? "read" : port == "eno" ? "write" : "unknown";
+                                    parsed.RealEqLocations.Add(block + "#" + id + " (" + srcType + ")");
                                 }
-                                else
+                            }
+                            // 仅记录逻辑代码区中显式硬编码的绝对地址（跳过 Informative="true" 的符号附带地址）
+                            if (el.Name == ns + "Access" && Attr(el, "Scope") == "GlobalVariable" && el.Element(ns + "Symbol") == null)
+                            {
+                                var addrEl = el.Element(ns + "Address");
+                                if (addrEl != null && !string.Equals(Attr(addrEl, "Informative"), "true", StringComparison.OrdinalIgnoreCase))
                                 {
-                                    op = Attr(inst, "Name");
-                                    access = LadAccess(op, port);
+                                    string area = Attr(addrEl, "Area");
+                                    if (string.Equals(area, "Output", StringComparison.OrdinalIgnoreCase) || string.Equals(area, "Memory", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        string prefix = string.Equals(area, "Output", StringComparison.OrdinalIgnoreCase) ? "%Q" : "%M";
+                                        string typeAttr = Attr(addrEl, "Type");
+                                        string bitOffset = Attr(addrEl, "BitOffset");
+                                        if (int.TryParse(bitOffset, out int bo) && bo >= 0)
+                                        {
+                                            string formatted = string.Equals(typeAttr, "Bool", StringComparison.OrdinalIgnoreCase)
+                                                ? prefix + (bo / 8) + "." + (bo % 8)
+                                                : prefix + (string.Equals(typeAttr, "Byte", StringComparison.OrdinalIgnoreCase) ? "B"
+                                                    : string.Equals(typeAttr, "Word", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "Int", StringComparison.OrdinalIgnoreCase) ? "W"
+                                                    : string.Equals(typeAttr, "DWord", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "DInt", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "Real", StringComparison.OrdinalIgnoreCase) ? "D" : "") + (bo / 8);
+                                            parsed.AbsoluteAddresses.Add(formatted);
+                                        }
+                                    }
                                 }
-                                Plc(Symbol(sym), access, flgLang, Attr(part, "Scope"), id, uid, op + "." + port);
+                            }
+                        }
+                    }
+                    if (wiresEl != null)
+                    {
+                        foreach (var wire in wiresEl.Elements(ns + "Wire"))
+                        {
+                            foreach (var con in wire.Elements(ns + "IdentCon"))
+                            {
+                                string uid = Attr(con, "UId");
+                                if (!parts.TryGetValue(uid, out var part)) { localGaps.Add(r.Path + ":dangling"); continue; }
+                                var sym = part.Element(ns + "Symbol");
+                                if (sym == null) continue;
+                                foreach (var pin in wire.Elements(ns + "NameCon"))
+                                {
+                                    if (!parts.TryGetValue(Attr(pin, "UId"), out var inst)) { localGaps.Add(r.Path + ":dangling"); continue; }
+                                    string port = Attr(pin, "Name");
+                                    string op, access;
+                                    if (inst.Name == ns + "Call")
+                                    {
+                                        var callInfo = inst.Element(ns + "CallInfo");
+                                        op = Attr(callInfo, "Name");
+                                        if (op.Length == 0) op = Attr(callInfo, "BlockType");
+                                        var param = callInfo?.Elements(ns + "Parameter").FirstOrDefault(p => Attr(p, "Name") == port);
+                                        access = param != null ? CallSectionAccess(Attr(param, "Section")) : port == "en" ? "read" : port == "eno" ? "write" : "unknown";
+                                    }
+                                    else
+                                    {
+                                        op = Attr(inst, "Name");
+                                        access = LadAccess(op, port);
+                                        if (port == "bit" && string.Equals(Attr(part, "Scope"), "LocalVariable", StringComparison.OrdinalIgnoreCase) &&
+                                            (op == "PContact" || op == "NContact" || op == "PBox" || op == "NBox" || op == "P_TRIG" || op == "N_TRIG"))
+                                        {
+                                            parsed.EdgeBitLocalSymbols.Add(Symbol(sym) + "@" + id);
+                                        }
+                                    }
+                                    Plc(Symbol(sym), access, flgLang, Attr(part, "Scope"), id, uid, op + "." + port);
+                                }
                             }
                         }
                     }
                     foreach (var call in n.Descendants(ns + "CallInfo"))
-                        Plc(Attr(call, "Name"), "call", flgLang, "block", id, Attr(call.Parent, "UId"));
+                    {
+                        string callName = Attr(call, "Name");
+                        string instSym = Symbol(call.Element(ns + "Instance"));
+                        if (callName.Length != 0) Plc(callName, "call", flgLang, "block", id, Attr(call.Parent, "UId"), detail: instSym);
+                        if (instSym.Length != 0 && !Names.Equals(instSym, callName))
+                            Plc(instSym, "call", flgLang, "instance", id, Attr(call.Parent, "UId"), detail: callName);
+                    }
                 }
                 else if (n.Name.LocalName == "StructuredText" && ns.NamespaceName.EndsWith("/StructuredText/v3", StringComparison.Ordinal))
                 {
@@ -346,14 +574,107 @@ namespace SiemensMCPServer.Extensions
                             else localGaps.Add(r.Path + ":unresolved");
                             continue;
                         }
+                        if (scope == "GlobalVariable" && acc.Element(ns + "Symbol") == null)
+                        {
+                            var absEl = acc.Element(ns + "Address");
+                            string absText = absEl?.Value?.Trim() ?? "";
+                            if (absText.StartsWith("%Q", StringComparison.OrdinalIgnoreCase) || absText.StartsWith("%M", StringComparison.OrdinalIgnoreCase))
+                                parsed.AbsoluteAddresses.Add(absText);
+                        }
                         if (acc.Element(ns + "Symbol") is not XElement symbol) continue;
-                        bool Significant(XElement x) => x.Name.LocalName != "Blank" && x.Name.LocalName != "NewLine" && x.Name.LocalName != "Comment";
-                        string next = Attr(acc.ElementsAfterSelf().FirstOrDefault(Significant), "Text");
-                        string prev = Attr(acc.ElementsBeforeSelf().LastOrDefault(Significant), "Text");
+                        string next = NextSignificantSiblingText(acc);
+                        string prev = PrevSignificantSiblingText(acc);
                         string paramSection = acc.Parent?.Name == ns + "Parameter" ? Attr(acc.Parent, "Section") : "";
                         string access = paramSection == "InOut" ? "readWrite"
                             : paramSection == "Output" || next == ":=" || prev == "=>" ? "write" : "read";
                         Plc(Symbol(symbol), access, "SCL", scope, id, uid);
+                    }
+                    var stBuf = new System.Text.StringBuilder();
+                    AppendStructuredText(n, stBuf);
+                    if (stBuf.Length > 0) parsed.SclBodies.Add(stBuf.ToString());
+                    // 检查 StructuredText/v3 Token 中的裸绝对输出/位存储地址
+                    foreach (var tok in n.Descendants(ns + "Token"))
+                    {
+                        string tVal = Attr(tok, "Text");
+                        if (tVal.StartsWith("%Q", StringComparison.OrdinalIgnoreCase) || tVal.StartsWith("%M", StringComparison.OrdinalIgnoreCase))
+                            parsed.AbsoluteAddresses.Add(tVal);
+                    }
+                }
+                else if (n.Name.LocalName == "Graph")
+                {
+                    // 解析 S7-GRAPH（顺控流程图）步、动作、转换条件与连接拓扑（兼容 Graph/v3..v5）
+                    var stepNamesByNum = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var step in n.Descendants().Where(e => e.Name.LocalName == "Step"))
+                    {
+                        string num = Attr(step, "Number");
+                        string sName = Attr(step, "Name");
+                        string stepTag = "Step" + (num.Length > 0 ? num : "?") + (sName.Length > 0 ? "(" + sName + ")" : "");
+                        if (num.Length > 0) stepNamesByNum[num] = stepTag;
+                        foreach (var action in step.Descendants().Where(e => e.Name.LocalName == "Action"))
+                        {
+                            string qual = Attr(action, "Qualifier");
+                            if (qual.Length == 0) qual = "N";
+                            foreach (var call in action.Descendants().Where(e => e.Name.LocalName == "CallInfo"))
+                            {
+                                string cName = Attr(call, "Name");
+                                if (cName.Length > 0) Plc(cName, "call", "GRAPH", "block", stepTag, Attr(call.Parent, "UId"), detail: "GraphAction." + qual);
+                            }
+                            foreach (var acc in action.Descendants().Where(e => e.Name.LocalName == "Access"))
+                            {
+                                string scope = Attr(acc, "Scope");
+                                var symEl = acc.Elements().FirstOrDefault(e => e.Name.LocalName == "Symbol");
+                                if (symEl != null)
+                                {
+                                    string sym = Symbol(symEl);
+                                    string access = qual.Equals("S", StringComparison.OrdinalIgnoreCase) || qual.Equals("R", StringComparison.OrdinalIgnoreCase)
+                                        || qual.Equals("N", StringComparison.OrdinalIgnoreCase) || qual.Equals("D", StringComparison.OrdinalIgnoreCase)
+                                        || qual.Equals("L", StringComparison.OrdinalIgnoreCase) || qual.Equals("P", StringComparison.OrdinalIgnoreCase)
+                                        || qual.Equals("C", StringComparison.OrdinalIgnoreCase)
+                                        ? "write" : "readWrite";
+                                    Plc(sym, access, "GRAPH", scope.Length > 0 ? scope : "GlobalVariable", stepTag, Attr(acc, "UId"), detail: "GraphAction." + qual);
+                                }
+                            }
+                            foreach (var tok in action.Descendants().Where(e => e.Name.LocalName == "Token"))
+                            {
+                                string tVal = Attr(tok, "Text");
+                                if (tVal.StartsWith("%Q", StringComparison.OrdinalIgnoreCase) || tVal.StartsWith("%M", StringComparison.OrdinalIgnoreCase))
+                                    parsed.AbsoluteAddresses.Add(tVal);
+                            }
+                        }
+                    }
+
+                    foreach (var trans in n.Descendants().Where(e => e.Name.LocalName == "Transition"))
+                    {
+                        string tNum = Attr(trans, "Number");
+                        string tName = Attr(trans, "Name");
+                        string transTag = "Trans" + (tNum.Length > 0 ? tNum : "?") + (tName.Length > 0 ? "(" + tName + ")" : "");
+                        foreach (var acc in trans.Descendants().Where(e => e.Name.LocalName == "Access"))
+                        {
+                            var symEl = acc.Elements().FirstOrDefault(e => e.Name.LocalName == "Symbol");
+                            if (symEl != null)
+                                Plc(Symbol(symEl), "read", "GRAPH", Attr(acc, "Scope").Length > 0 ? Attr(acc, "Scope") : "GlobalVariable", transTag, Attr(acc, "UId"), detail: "GraphTransition");
+                        }
+                    }
+
+                    var connections = n.Descendants().Where(e => e.Name.LocalName == "Connection").ToArray();
+                    if (connections.Length > 0 && stepNamesByNum.Count > 0)
+                    {
+                        var stepsWithOutgoing = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (var conn in connections)
+                        {
+                            var from = conn.Elements().FirstOrDefault(e => e.Name.LocalName == "NodeFrom");
+                            if (from == null) continue;
+                            foreach (var sr in from.Descendants().Where(e => e.Name.LocalName == "StepRef"))
+                            {
+                                string num = Attr(sr, "Number");
+                                if (num.Length > 0) stepsWithOutgoing.Add(num);
+                            }
+                        }
+                        foreach (var kv in stepNamesByNum)
+                        {
+                            if (!stepsWithOutgoing.Contains(kv.Key))
+                                parsed.GraphDeadSteps.Add(kv.Value);
+                        }
                     }
                 }
                 else localGaps.Add(r.Path + ":unsupported-network");
@@ -372,11 +693,23 @@ namespace SiemensMCPServer.Extensions
             IDictionary<string, string> mappings,
             ISet<string> gaps)
         {
-            var result = new List<XrefRow>();
             var hmiArray = hmiResources.ToArray();
-            if (hmiArray.Length == 0) return result;
-
+            if (hmiArray.Length == 0) return new List<XrefRow>();
             var report = HmiReferenceAnalyzer.Analyze(new HmiAnalysisInput { Resources = hmiArray });
+            return ResolveHmiBindingsFromReport(report, declarations, mappings, gaps);
+        }
+
+        /// <summary>
+        /// 基于已缓存的 HmiAnalysisReport 执行 O(HmiRefs) 轻量联结，供会话增量更新单块 PLC 时零重复解析 HMI XML。
+        /// </summary>
+        internal static List<XrefRow> ResolveHmiBindingsFromReport(
+            HmiAnalysisReport? report,
+            IEnumerable<(string plc, string name, string address)> declarations,
+            IDictionary<string, string> mappings,
+            ISet<string> gaps)
+        {
+            var result = new List<XrefRow>();
+            if (report == null) return result;
             var tags = report.Tags.ToDictionary(t => t.Id);
             var index = new Dictionary<string, List<string>>(Names);
             foreach (var d in declarations)

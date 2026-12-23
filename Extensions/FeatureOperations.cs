@@ -61,9 +61,19 @@ namespace SiemensMCPServer.Extensions
                     Op("change_impact_lad_v16", "只读比较两版 LAD 块，追踪已知依赖及所提供的 HMI 静态绑定，给出尚未执行的复测建议；不证明运行安全或完整工程覆盖。", "local", false, LadV16AnalysisOperations.Schema("change_impact_lad_v16")),
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
                     Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
-                    Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
+                    Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、孤儿置位、S7-GRAPH 死步、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
                     Op("io_table_audit_v16", "电气 I/O 点表 CSV 与博途 PLC 变量表、程序引用及 HMI 绑定三方一致性核验（纯内存只读）。", "local", false, LadV16ProductionTools.IoSchema()),
                     Op("baseline_drift_audit_v16", "现场导出程序与受控基线防篡改语义风险比对：检出安全块变更、常闭互锁删减、新增绝对地址写入与时间/常量设定值篡改。", "local", false, LadV16ProductionTools.DriftSchema()),
+                    Op("build_watch_table_v16", "按监控变量与分段注释清单生成标准 V16 SimaticML 调试监控表（PlcWatchTable）候选 XML（纯内存只读，严禁生成强制表）。", "local", false, LadV16WatchTable.Schema()),
+                    Op("hardware_network_audit_v16", "硬件组态、PROFINET 设备名/子网 IP 与过程映像 I/O 地址冲突静态审计（支持 tia_read_device_hardware JSON 与 CAx .aml XML，纯内存只读，可选 HTML 报告）。", "local", false, LadV16HardwareAudit.Schema()),
+                    Op("lint_scl_v16", "毫秒级离线预检 SCL/DB/UDT/OB 源码：拦截注释与字符串未闭合、块/声明段/控制流配对缺失、C 风格运算符（==/!=/&&/||）与漏分号，并输出多文件依赖拓扑排序与循环依赖警告。", "local", false, LadV16SclLinter.Schema()),
+                    Op("compile_lad_dsl_v16", "零模板结构化 JSON 逻辑 DSL → 标准 V16 FlgNet/v4 SimaticML XML 编译器（支持 FC/FB/OB、接口声明、串并联触点、边沿、比较器、SR/RS、Move、算术、TON/TOF/TP/TONR、CTU/CTD 与块调用，内置 LadV16Document 结构自检）。", "local", false, LadV16DslCompiler.Schema()),
+                    Op("build_tag_table_v16", "按 CSV 点表或 JSON 变量/用户常量清单生成标准 V16 SimaticML 变量表（PlcTagTable）候选 XML，自动拦截重复符号与跨位宽物理地址重叠（严禁生成安全变量表）。", "local", false, LadV16TagTableBuilder.Schema()),
+                    Op("expand_plc_template_v16", "工业 PLC 数据驱动脚手架与模板展开器：支持 state_machine（顺控状态机）、device_array（多设备 UDT+多重背景 FB+DB+变量表+监控表）、io_mapping（DI/DO/AI/AO 映射）、alarm_matrix（报警矩阵）、sil_testbench（PLCSIM 自动测试台）与 custom_template 批量展开。", "local", false, LadV16Scaffolder.Schema()),
+                    Op("decompile_lad_to_scl_v16", "离线将 V16 LAD/FBD（FlgNet/v4）SimaticML XML 转换为带网络标题注释的紧凑可读 SCL 代码草稿。压缩率按字符长度计算，须检查 incompleteNetworks 并在博途中复核。", "local", false, LadV16Decompiler.Schema()),
+                    Op("build_hmi_from_plc_v16", "PLC → WinCC Comfort/Advanced HMI 自动化联动构造器：从 GlobalDB / PlcTagTable（或 xref_session_v16 会话）一键生成标准 V16 Hmi.Tag.TagTable XML 与离散报警建议清单，自动拦截安全变量。", "local", false, LadV16HmiBridgeBuilder.Schema()),
+                    Op("generate_plc_docs_v16", "基于导出资源或 xref_session_v16 会话一键生成可交付的 Markdown + 可打印 HTML 工程技术说明书（含 Mermaid 块调用架构图、块清单、I/O 点表、DB 数据字典与 HMI 绑定矩阵）。", "local", false, LadV16DocGenerator.Schema()),
+                    Op("plan_symbol_refactor_v16", "全仓跨 PLC + HMI 符号安全重命名规划器：基于静态交叉引用精准定位全部读写与 HMI 绑定变更点，自动跳过同名局部变量并拦截安全块与命名冲突。", "local", false, LadV16SymbolRefactor.Schema()),
                     Op("inspect_lad_v16", "读取 V16 LAD 原生模板中的网络、符号和指令支持情况；未知指令仅作检查。", "local", false, LadV16Operations.Schema("inspect_lad_v16")),
                     Op("build_lad_v16", "从 V16 LAD 模板选取和组合网络，生成新块并修改符号、常量及实例名；保持模板拓扑，返回候选 XML，尚未经过博途编译。", "local", false, LadV16Operations.Schema("build_lad_v16")),
                     Op("edit_lad_v16", "按完整模板摘要和精确旧值修改 V16 LAD 网络；保留未选择网络，不执行原生导入或编译。", "local", false, LadV16Operations.Schema("edit_lad_v16")),
@@ -87,6 +97,16 @@ namespace SiemensMCPServer.Extensions
             if (module == "plc" && operation == "production_safety_audit_v16") return LadV16ProductionAudit.Run(args);
             if (module == "plc" && operation == "io_table_audit_v16") return LadV16ProductionTools.RunIoAudit(args);
             if (module == "plc" && operation == "baseline_drift_audit_v16") return LadV16ProductionTools.RunBaselineDrift(args);
+            if (module == "plc" && operation == "build_watch_table_v16") return LadV16WatchTable.Run(args);
+            if (module == "plc" && operation == "hardware_network_audit_v16") return ExtensionWire.Json(LadV16HardwareAudit.Audit(args));
+            if (module == "plc" && operation == "lint_scl_v16") return LadV16SclLinter.Run(args);
+            if (module == "plc" && operation == "compile_lad_dsl_v16") return LadV16DslCompiler.Run(args);
+            if (module == "plc" && operation == "build_tag_table_v16") return LadV16TagTableBuilder.Run(args);
+            if (module == "plc" && operation == "expand_plc_template_v16") return LadV16Scaffolder.Run(args);
+            if (module == "plc" && operation == "decompile_lad_to_scl_v16") return LadV16Decompiler.Run(args);
+            if (module == "plc" && operation == "build_hmi_from_plc_v16") return LadV16HmiBridgeBuilder.Run(args);
+            if (module == "plc" && operation == "generate_plc_docs_v16") return LadV16DocGenerator.Run(args);
+            if (module == "plc" && operation == "plan_symbol_refactor_v16") return LadV16SymbolRefactor.Run(args);
             if (module == "plc" && LadV16AnalysisOperations.Supports(operation)) return LadV16AnalysisOperations.Run(operation, args);
             if (module == "comfort" && (operation == "inspect_template_v16" || operation == "build_screen_package_v16")) return ComfortV16Package.Run(operation, args);
             if (module == "plc" && (operation == "inspect_lad_v16" || operation == "build_lad_v16" || operation == "edit_lad_v16")) return LadV16Operations.Run(operation, args);

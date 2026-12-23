@@ -18,9 +18,9 @@ namespace SiemensMCPServer.Mcp
         private bool disposed;
         public ExtensionWorkerPool(int size, Func<IExtensionWorker> factory) { slots = new SemaphoreSlim(size, size); this.factory = factory; }
         public int[] ProcessIds { get { lock (sync) return workers.Select(w => w.ProcessId).Distinct().OrderBy(p => p).ToArray(); } }
-        public JsonElement Call(string operation, object input)
+        public JsonElement Call(string operation, object input, CancellationToken cancellationToken = default)
         {
-            slots.Wait(); IExtensionWorker? worker = null;
+            slots.Wait(cancellationToken); IExtensionWorker? worker = null;
             try {
                 lock (sync) {
                     if (disposed) throw new ObjectDisposedException(nameof(ExtensionWorkerPool));

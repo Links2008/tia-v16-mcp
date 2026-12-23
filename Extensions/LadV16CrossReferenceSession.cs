@@ -22,11 +22,14 @@ namespace SiemensMCPServer.Extensions
         internal const int MaxResourcesPerSession = 2048;
         internal const int MaxPlcRowsPerSession = 500000;
         internal const long MaxTotalXmlCharsPerSession = 256L * 1024 * 1024;
+        internal const int MaxGlobalPlcRows = 1500000;
+        internal const long MaxGlobalXmlChars = 512L * 1024 * 1024;
         internal const int MaxChunkedFileChars = 16 * 1024 * 1024;
         internal const int MaxChunkedFileNodes = 500000;
         internal const int MaxChunksPerFile = 128;
         internal const int MaxPendingChunkUploads = 4;
         internal static readonly TimeSpan SessionTtl = TimeSpan.FromMinutes(30);
+        internal static readonly TimeSpan PendingChunkTtl = TimeSpan.FromMinutes(5);
 
         private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
         private static readonly Regex ObNamePattern = new Regex(@"\AOB[0-9]+\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -72,6 +75,7 @@ namespace SiemensMCPServer.Extensions
             public string?[] Parts = Array.Empty<string?>();
             public int Received;
             public int TotalChars;
+            public DateTime LastUpdateUtc = DateTime.UtcNow;
         }
 
         private sealed class CallEdge
@@ -90,6 +94,8 @@ namespace SiemensMCPServer.Extensions
             public long Revision;
             public List<LadV16CrossReferences.XrefRow> AllRows = new List<LadV16CrossReferences.XrefRow>();
             public List<LadV16CrossReferences.XrefRow> HmiRows = new List<LadV16CrossReferences.XrefRow>();
+            public Dictionary<string, List<LadV16CrossReferences.XrefRow>> RowsByRootSymbol = new Dictionary<string, List<LadV16CrossReferences.XrefRow>>(Names);
+            public Dictionary<string, List<LadV16CrossReferences.XrefRow>> RowsByBlock = new Dictionary<string, List<LadV16CrossReferences.XrefRow>>(Names);
             public HashSet<string> Limitations = new HashSet<string>(Names);
             public Dictionary<string, List<CallEdge>> CallersByCallee = new Dictionary<string, List<CallEdge>>(Names);
             public Dictionary<string, List<CallEdge>> CalleesByCaller = new Dictionary<string, List<CallEdge>>(Names);
@@ -101,6 +107,9 @@ namespace SiemensMCPServer.Extensions
         {
             public string Id = "";
             public long Revision = 1;
+            public long HmiRevision = 1;
+            public long CachedHmiRevision = -1;
+            public HmiAnalysisReport? CachedHmiReport;
             public DateTime LastAccessUtc = DateTime.UtcNow;
             public Dictionary<string, string> Mappings = new Dictionary<string, string>(Names);
             public HashSet<string> SkippedProtected = new HashSet<string>(Names);
@@ -111,7 +120,34 @@ namespace SiemensMCPServer.Extensions
             public CompiledView? CachedView;
 
             public void Touch() => LastAccessUtc = DateTime.UtcNow;
-            public void Invalidate() { Revision++; CachedView = null; }
+            public void Invalidate(bool hmiChanged = false)
+            {
+                Revision++;
+                CachedView = null;
+                if (hmiChanged) { HmiRevision++; CachedHmiReport = null; CachedHmiRevision = -1; }
+            }
+        }
+
+        /// <summary>
+        /// 供 production_safety_audit_v16 与 io_table_audit_v16 直接复用千块级会话已解析资源（零重复解析，突破单次 4 MiB / 256 资源上限）。
+        /// </summary>
+        internal static bool TrySnapshotSession(
+            string? sessionId,
+            out List<LadV16CrossReferences.ParsedResource> parsedResources,
+            out Dictionary<string, string> mappings)
+        {
+            parsedResources = new List<LadV16CrossReferences.ParsedResource>();
+            mappings = new Dictionary<string, string>(Names);
+            if (string.IsNullOrWhiteSpace(sessionId)) return false;
+            lock (StoreLock)
+            {
+                PruneExpiredLocked();
+                if (!Sessions.TryGetValue(sessionId!.Trim(), out var session)) return false;
+                session.Touch();
+                parsedResources.AddRange(session.Resources.Values);
+                foreach (var kv in session.Mappings) mappings[kv.Key] = kv.Value;
+                return true;
+            }
         }
 
         public static object Schema()
@@ -181,14 +217,16 @@ namespace SiemensMCPServer.Extensions
             if (string.IsNullOrWhiteSpace(input.Action))
                 throw new ArgumentException("Supply action: create, ingest, ingest_chunk, remove, query, impact, summary, or close.");
 
+            // 将重型 XML 解析与 SHA-256 移出全局锁外执行，避免单会话解析阻塞其他并发会话。
+            if (input.Action == "ingest") return IngestConcurrent(input);
+            if (input.Action == "ingest_chunk") return IngestChunkConcurrent(input);
+
             lock (StoreLock)
             {
                 PruneExpiredLocked();
                 switch (input.Action)
                 {
                     case "create": return CreateLocked(input);
-                    case "ingest": return IngestLocked(input);
-                    case "ingest_chunk": return IngestChunkLocked(input);
                     case "remove": return RemoveLocked(input);
                     case "query": return QueryLocked(input);
                     case "impact": return ImpactLocked(input);
@@ -201,9 +239,34 @@ namespace SiemensMCPServer.Extensions
 
         private static void PruneExpiredLocked()
         {
-            DateTime cutoff = DateTime.UtcNow - SessionTtl;
+            DateTime now = DateTime.UtcNow;
+            DateTime cutoff = now - SessionTtl;
+            DateTime chunkCutoff = now - PendingChunkTtl;
             foreach (var id in Sessions.Where(p => p.Value.LastAccessUtc < cutoff).Select(p => p.Key).ToArray())
                 Sessions.Remove(id);
+            foreach (var session in Sessions.Values)
+            {
+                if (session.PendingChunks.Count == 0) continue;
+                foreach (var k in session.PendingChunks.Where(p => p.Value.LastUpdateUtc < chunkCutoff).Select(p => p.Key).ToArray())
+                    session.PendingChunks.Remove(k);
+            }
+        }
+
+        private static void EnforceGlobalBudgetLocked(string keepSessionId, int incomingRows, long incomingChars)
+        {
+            while (Sessions.Count > 1)
+            {
+                long totalRows = Sessions.Values.Sum(s => (long)s.TotalPlcRows) + incomingRows;
+                long totalChars = Sessions.Values.Sum(s => s.TotalXmlChars + s.PendingChunks.Values.Sum(c => (long)c.TotalChars)) + incomingChars;
+                if (totalRows <= MaxGlobalPlcRows && totalChars <= MaxGlobalXmlChars) break;
+                var victim = Sessions.Where(p => p.Key != keepSessionId).OrderBy(p => p.Value.LastAccessUtc).FirstOrDefault();
+                if (victim.Key == null) break;
+                Sessions.Remove(victim.Key);
+            }
+            long finalRows = Sessions.Values.Sum(s => (long)s.TotalPlcRows) + incomingRows;
+            long finalChars = Sessions.Values.Sum(s => s.TotalXmlChars + s.PendingChunks.Values.Sum(c => (long)c.TotalChars)) + incomingChars;
+            if (finalRows > MaxGlobalPlcRows || finalChars > MaxGlobalXmlChars)
+                throw new InvalidOperationException("Global cross-reference session memory budget exceeded; close unused sessions first.");
         }
 
         private static IndexSession RequireSessionLocked(string? sessionId)
@@ -280,94 +343,126 @@ namespace SiemensMCPServer.Extensions
             });
         }
 
-        private static string UpsertResourceLocked(IndexSession session, LadV16CrossReferences.Resource r, int maxXmlChars, int maxNodes, out List<string> batchGaps, out int resourceRows)
+        /// <summary>
+        /// 并发友好且原子化的批量入库：在锁外完成参数校验、SHA-256 与 XML 解析，在短锁内预检全部配额并一次性原子提交。
+        /// </summary>
+        private static JsonElement IngestConcurrent(SessionInput input)
         {
-            string key = r.DeviceId + "\n" + r.Path;
-            string sha = TextListDocument.Hash(r.Xml);
-            batchGaps = new List<string>();
-            if (session.Resources.TryGetValue(key, out var existing))
-            {
-                if (existing.Sha256 == sha)
-                {
-                    resourceRows = existing.PlcRows.Count;
-                    return "unchanged";
-                }
-            }
-            else if (session.Resources.Count >= MaxResourcesPerSession)
-            {
-                throw new InvalidOperationException("Session resource limit (" + MaxResourcesPerSession + ") exceeded.");
-            }
-
-            int nodeCounter = 0;
-            var parsed = LadV16CrossReferences.ParseResource(r, maxXmlChars, maxNodes, ref nodeCounter, precomputedSha256: sha);
-
-            int nextRows = session.TotalPlcRows - (existing?.PlcRows.Count ?? 0) + parsed.PlcRows.Count;
-            long nextChars = session.TotalXmlChars - (existing?.XmlChars ?? 0) + parsed.XmlChars;
-            if (nextRows > MaxPlcRowsPerSession)
-                throw new InvalidOperationException("Session indexed row limit (" + MaxPlcRowsPerSession + ") exceeded.");
-            if (nextChars > MaxTotalXmlCharsPerSession)
-                throw new InvalidOperationException("Session total XML size limit (256 MiB) exceeded.");
-
-            session.Resources[key] = parsed;
-            session.TotalPlcRows = nextRows;
-            session.TotalXmlChars = nextChars;
-            session.Invalidate();
-            batchGaps = parsed.Limitations;
-            resourceRows = parsed.PlcRows.Count;
-            return existing == null ? "added" : "updated";
-        }
-
-        private static JsonElement IngestLocked(SessionInput input)
-        {
-            var session = RequireSessionLocked(input.SessionId);
             if (input.Resources == null || input.Resources.Length < 1 || input.Resources.Length > 256)
                 throw new ArgumentException("Supply 1..256 resources per ingest batch.");
-            MergeMappingsAndSkipped(session, input.Mappings, input.SkippedProtected);
 
             var seen = new HashSet<string>(Names);
             int batchChars = 0;
+            var preparedMeta = new List<(string key, LadV16CrossReferences.Resource res, string sha)>(input.Resources.Length);
             foreach (var r in input.Resources)
             {
                 if (r == null || !LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path) || r.Xml == null)
                     throw new ArgumentException("Each resource requires valid deviceId, path and xml.");
-                if (!seen.Add(r.DeviceId + "\n" + r.Path))
+                string key = r.DeviceId + "\n" + r.Path;
+                if (!seen.Add(key))
                     throw new ArgumentException("Duplicate deviceId/path in the same ingest batch: " + r.Path);
                 if ((batchChars += r.Xml.Length) > 4194304)
                     throw new ArgumentException("Single ingest batch exceeds 4 MiB; split into smaller batches or use ingest_chunk.");
+                preparedMeta.Add((key, r, TextListDocument.Hash(r.Xml)));
             }
 
-            int added = 0, updated = 0, unchanged = 0;
-            var gaps = new HashSet<string>(Names);
-            foreach (var r in input.Resources)
+            var needParse = new List<(string key, LadV16CrossReferences.Resource res, string sha)>();
+            lock (StoreLock)
             {
-                string status = UpsertResourceLocked(session, r, 4194304, 150000, out var rGaps, out _);
-                if (status == "added") added++;
-                else if (status == "updated") updated++;
-                else unchanged++;
-                foreach (var g in rGaps) gaps.Add(g);
+                PruneExpiredLocked();
+                var session = RequireSessionLocked(input.SessionId);
+                foreach (var item in preparedMeta)
+                {
+                    if (!session.Resources.TryGetValue(item.key, out var existing) || existing.Sha256 != item.sha)
+                        needParse.Add(item);
+                }
             }
 
-            int hmiCount = session.Resources.Values.Count(x => x.IsHmi);
-            return ExtensionWire.Json(new
+            var parsedMap = new Dictionary<string, LadV16CrossReferences.ParsedResource>(Names);
+            foreach (var item in needParse)
             {
-                sessionId = session.Id,
-                revision = session.Revision,
-                added, updated, unchanged,
-                totalResources = session.Resources.Count,
-                totalPlcRows = session.TotalPlcRows,
-                totalHmiResources = hmiCount,
-                totalXmlChars = session.TotalXmlChars,
-                batchLimitations = gaps.OrderBy(x => x, StringComparer.Ordinal).Take(50).ToArray(),
-                batchLimitationCount = gaps.Count,
-                staticAnalysisOnly = true,
-                nativeCrossReference = false,
-                projectChanged = false
-            });
+                int nodeCounter = 0;
+                parsedMap[item.key] = LadV16CrossReferences.ParseResource(item.res, 4194304, 150000, ref nodeCounter, precomputedSha256: item.sha);
+            }
+
+            lock (StoreLock)
+            {
+                PruneExpiredLocked();
+                var session = RequireSessionLocked(input.SessionId);
+
+                int nextResourceCount = session.Resources.Count;
+                int deltaRows = 0;
+                long deltaChars = 0;
+                var toCommit = new List<(string key, LadV16CrossReferences.ParsedResource parsed, bool isNew)>();
+                int unchanged = 0;
+
+                foreach (var item in preparedMeta)
+                {
+                    bool exists = session.Resources.TryGetValue(item.key, out var existing);
+                    if (exists && existing!.Sha256 == item.sha)
+                    {
+                        unchanged++;
+                        continue;
+                    }
+                    if (!parsedMap.TryGetValue(item.key, out var parsed))
+                    {
+                        int nodeCounter = 0;
+                        parsed = LadV16CrossReferences.ParseResource(item.res, 4194304, 150000, ref nodeCounter, precomputedSha256: item.sha);
+                    }
+                    if (!exists) nextResourceCount++;
+                    deltaRows += parsed.PlcRows.Count - (existing?.PlcRows.Count ?? 0);
+                    deltaChars += parsed.XmlChars - (existing?.XmlChars ?? 0);
+                    toCommit.Add((item.key, parsed, !exists));
+                }
+
+                if (nextResourceCount > MaxResourcesPerSession)
+                    throw new InvalidOperationException("Session resource limit (" + MaxResourcesPerSession + ") exceeded.");
+                if (session.TotalPlcRows + deltaRows > MaxPlcRowsPerSession)
+                    throw new InvalidOperationException("Session indexed row limit (" + MaxPlcRowsPerSession + ") exceeded.");
+                if (session.TotalXmlChars + deltaChars > MaxTotalXmlCharsPerSession)
+                    throw new InvalidOperationException("Session total XML size limit (256 MiB) exceeded.");
+                EnforceGlobalBudgetLocked(session.Id, Math.Max(0, deltaRows), Math.Max(0L, deltaChars));
+
+                MergeMappingsAndSkipped(session, input.Mappings, input.SkippedProtected);
+                int added = 0, updated = 0;
+                bool hmiChanged = false;
+                var gaps = new HashSet<string>(Names);
+                foreach (var c in toCommit)
+                {
+                    if (c.parsed.IsHmi || (session.Resources.TryGetValue(c.key, out var prevRes) && prevRes.IsHmi))
+                        hmiChanged = true;
+                    session.Resources[c.key] = c.parsed;
+                    if (c.isNew) added++; else updated++;
+                    foreach (var g in c.parsed.Limitations) gaps.Add(g);
+                }
+                if (toCommit.Count > 0)
+                {
+                    session.TotalPlcRows += deltaRows;
+                    session.TotalXmlChars += deltaChars;
+                    session.Invalidate(hmiChanged);
+                }
+
+                int hmiCount = session.Resources.Values.Count(x => x.IsHmi);
+                return ExtensionWire.Json(new
+                {
+                    sessionId = session.Id,
+                    revision = session.Revision,
+                    added, updated, unchanged,
+                    totalResources = session.Resources.Count,
+                    totalPlcRows = session.TotalPlcRows,
+                    totalHmiResources = hmiCount,
+                    totalXmlChars = session.TotalXmlChars,
+                    batchLimitations = gaps.OrderBy(x => x, StringComparer.Ordinal).Take(50).ToArray(),
+                    batchLimitationCount = gaps.Count,
+                    staticAnalysisOnly = true,
+                    nativeCrossReference = false,
+                    projectChanged = false
+                });
+            }
         }
 
-        private static JsonElement IngestChunkLocked(SessionInput input)
+        private static JsonElement IngestChunkConcurrent(SessionInput input)
         {
-            var session = RequireSessionLocked(input.SessionId);
             if (!LadV16CrossReferences.Valid(input.DeviceId) || !LadV16CrossReferences.Valid(input.Path))
                 throw new ArgumentException("ingest_chunk requires valid deviceId and path.");
             if (input.TotalChunks < 1 || input.TotalChunks > MaxChunksPerFile)
@@ -380,88 +475,132 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("expectedSha256 must be a 64-character hex SHA-256.");
 
             string key = input.DeviceId + "\n" + input.Path;
-            if (!session.PendingChunks.TryGetValue(key, out var buf))
+            PendingChunkBuffer? completedBuf = null;
+
+            lock (StoreLock)
             {
-                if (session.PendingChunks.Count >= MaxPendingChunkUploads)
-                    throw new InvalidOperationException("Too many concurrent incomplete chunked uploads (max " + MaxPendingChunkUploads + ").");
-                buf = new PendingChunkBuffer
+                PruneExpiredLocked();
+                var session = RequireSessionLocked(input.SessionId);
+                if (!session.PendingChunks.TryGetValue(key, out var buf))
                 {
-                    DeviceId = input.DeviceId,
-                    Path = input.Path,
-                    TotalChunks = input.TotalChunks,
-                    ExpectedSha256 = input.ExpectedSha256 ?? "",
-                    Parts = new string?[input.TotalChunks]
-                };
-                session.PendingChunks.Add(key, buf);
-            }
-            else
-            {
-                if (buf.TotalChunks != input.TotalChunks)
-                    throw new ArgumentException("totalChunks differs from earlier chunks for the same resource.");
-                if (!string.IsNullOrEmpty(input.ExpectedSha256) && !string.IsNullOrEmpty(buf.ExpectedSha256) &&
-                    !string.Equals(buf.ExpectedSha256, input.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("expectedSha256 differs from earlier chunks.");
-                if (string.IsNullOrEmpty(buf.ExpectedSha256) && !string.IsNullOrEmpty(input.ExpectedSha256))
-                    buf.ExpectedSha256 = input.ExpectedSha256;
-                if (buf.Parts[input.ChunkIndex] != null)
-                    throw new ArgumentException("Duplicate chunkIndex " + input.ChunkIndex + ".");
-            }
+                    if (session.PendingChunks.Count >= MaxPendingChunkUploads)
+                        throw new InvalidOperationException("Too many concurrent incomplete chunked uploads (max " + MaxPendingChunkUploads + ").");
+                    EnforceGlobalBudgetLocked(session.Id, 0, input.Data.Length);
+                    buf = new PendingChunkBuffer
+                    {
+                        DeviceId = input.DeviceId,
+                        Path = input.Path,
+                        TotalChunks = input.TotalChunks,
+                        ExpectedSha256 = input.ExpectedSha256 ?? "",
+                        Parts = new string?[input.TotalChunks],
+                        LastUpdateUtc = DateTime.UtcNow
+                    };
+                    session.PendingChunks.Add(key, buf);
+                }
+                else
+                {
+                    if (buf.TotalChunks != input.TotalChunks)
+                        throw new ArgumentException("totalChunks differs from earlier chunks for the same resource.");
+                    if (!string.IsNullOrEmpty(input.ExpectedSha256) && !string.IsNullOrEmpty(buf.ExpectedSha256) &&
+                        !string.Equals(buf.ExpectedSha256, input.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                        throw new ArgumentException("expectedSha256 differs from earlier chunks.");
+                    if (string.IsNullOrEmpty(buf.ExpectedSha256) && !string.IsNullOrEmpty(input.ExpectedSha256))
+                        buf.ExpectedSha256 = input.ExpectedSha256;
+                    if (buf.Parts[input.ChunkIndex] != null)
+                        throw new ArgumentException("Duplicate chunkIndex " + input.ChunkIndex + ".");
+                    EnforceGlobalBudgetLocked(session.Id, 0, input.Data.Length);
+                }
 
-            if (buf.TotalChars + input.Data.Length > MaxChunkedFileChars)
-            {
+                if (buf.TotalChars + input.Data.Length > MaxChunkedFileChars)
+                {
+                    session.PendingChunks.Remove(key);
+                    throw new ArgumentException("Reassembled XML exceeds the 16 MiB chunked file limit.");
+                }
+                buf.Parts[input.ChunkIndex] = input.Data;
+                buf.Received++;
+                buf.TotalChars += input.Data.Length;
+                buf.LastUpdateUtc = DateTime.UtcNow;
+
+                if (buf.Received < buf.TotalChunks)
+                {
+                    return ExtensionWire.Json(new
+                    {
+                        sessionId = session.Id,
+                        revision = session.Revision,
+                        completed = false,
+                        deviceId = input.DeviceId,
+                        path = input.Path,
+                        receivedChunks = buf.Received,
+                        totalChunks = buf.TotalChunks,
+                        staticAnalysisOnly = true,
+                        nativeCrossReference = false,
+                        projectChanged = false
+                    });
+                }
+
                 session.PendingChunks.Remove(key);
-                throw new ArgumentException("Reassembled XML exceeds the 16 MiB chunked file limit.");
+                completedBuf = buf;
             }
-            buf.Parts[input.ChunkIndex] = input.Data;
-            buf.Received++;
-            buf.TotalChars += input.Data.Length;
 
-            if (buf.Received < buf.TotalChunks)
+            var sb = new StringBuilder(completedBuf.TotalChars);
+            for (int i = 0; i < completedBuf.TotalChunks; i++) sb.Append(completedBuf.Parts[i]);
+            string fullXml = sb.ToString();
+            string actualSha = TextListDocument.Hash(fullXml);
+            if (!string.IsNullOrEmpty(completedBuf.ExpectedSha256) &&
+                !string.Equals(actualSha, completedBuf.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Reassembled XML SHA-256 mismatch.");
+
+            var resource = new LadV16CrossReferences.Resource { DeviceId = completedBuf.DeviceId, Path = completedBuf.Path, Xml = fullXml };
+            int chunkNodeCounter = 0;
+            var parsed = LadV16CrossReferences.ParseResource(resource, MaxChunkedFileChars, MaxChunkedFileNodes, ref chunkNodeCounter, precomputedSha256: actualSha);
+
+            lock (StoreLock)
             {
+                PruneExpiredLocked();
+                var session = RequireSessionLocked(input.SessionId);
+                bool exists = session.Resources.TryGetValue(key, out var existing);
+                string status;
+                if (exists && existing!.Sha256 == actualSha)
+                {
+                    status = "unchanged";
+                }
+                else
+                {
+                    if (!exists && session.Resources.Count >= MaxResourcesPerSession)
+                        throw new InvalidOperationException("Session resource limit (" + MaxResourcesPerSession + ") exceeded.");
+                    int deltaRows = parsed.PlcRows.Count - (existing?.PlcRows.Count ?? 0);
+                    long deltaChars = parsed.XmlChars - (existing?.XmlChars ?? 0);
+                    if (session.TotalPlcRows + deltaRows > MaxPlcRowsPerSession)
+                        throw new InvalidOperationException("Session indexed row limit (" + MaxPlcRowsPerSession + ") exceeded.");
+                    if (session.TotalXmlChars + deltaChars > MaxTotalXmlCharsPerSession)
+                        throw new InvalidOperationException("Session total XML size limit (256 MiB) exceeded.");
+                    EnforceGlobalBudgetLocked(session.Id, Math.Max(0, deltaRows), Math.Max(0L, deltaChars));
+                    bool hmiChanged = parsed.IsHmi || (exists && existing!.IsHmi);
+                    session.Resources[key] = parsed;
+                    session.TotalPlcRows += deltaRows;
+                    session.TotalXmlChars += deltaChars;
+                    session.Invalidate(hmiChanged);
+                    status = exists ? "updated" : "added";
+                }
                 return ExtensionWire.Json(new
                 {
                     sessionId = session.Id,
                     revision = session.Revision,
-                    completed = false,
-                    deviceId = input.DeviceId,
-                    path = input.Path,
-                    receivedChunks = buf.Received,
-                    totalChunks = buf.TotalChunks,
+                    completed = true,
+                    status,
+                    deviceId = completedBuf.DeviceId,
+                    path = completedBuf.Path,
+                    sha256 = actualSha,
+                    xmlChars = fullXml.Length,
+                    resourceRows = parsed.PlcRows.Count,
+                    totalResources = session.Resources.Count,
+                    totalPlcRows = session.TotalPlcRows,
+                    batchLimitations = parsed.Limitations.OrderBy(x => x, StringComparer.Ordinal).Take(50).ToArray(),
                     staticAnalysisOnly = true,
                     nativeCrossReference = false,
                     projectChanged = false
                 });
             }
-
-            session.PendingChunks.Remove(key);
-            var sb = new StringBuilder(buf.TotalChars);
-            for (int i = 0; i < buf.TotalChunks; i++) sb.Append(buf.Parts[i]);
-            string fullXml = sb.ToString();
-            string actualSha = TextListDocument.Hash(fullXml);
-            if (!string.IsNullOrEmpty(buf.ExpectedSha256) &&
-                !string.Equals(actualSha, buf.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Reassembled XML SHA-256 mismatch.");
-
-            var resource = new LadV16CrossReferences.Resource { DeviceId = buf.DeviceId, Path = buf.Path, Xml = fullXml };
-            string status = UpsertResourceLocked(session, resource, MaxChunkedFileChars, MaxChunkedFileNodes, out var gaps, out int rows);
-            return ExtensionWire.Json(new
-            {
-                sessionId = session.Id,
-                revision = session.Revision,
-                completed = true,
-                status,
-                deviceId = buf.DeviceId,
-                path = buf.Path,
-                sha256 = actualSha,
-                xmlChars = fullXml.Length,
-                resourceRows = rows,
-                totalResources = session.Resources.Count,
-                totalPlcRows = session.TotalPlcRows,
-                batchLimitations = gaps.OrderBy(x => x, StringComparer.Ordinal).Take(50).ToArray(),
-                staticAnalysisOnly = true,
-                nativeCrossReference = false,
-                projectChanged = false
-            });
         }
 
         private static JsonElement RemoveLocked(SessionInput input)
@@ -476,7 +615,7 @@ namespace SiemensMCPServer.Extensions
                 session.Resources.Remove(key);
                 session.TotalPlcRows -= existing.PlcRows.Count;
                 session.TotalXmlChars -= existing.XmlChars;
-                session.Invalidate();
+                session.Invalidate(existing.IsHmi);
                 removed = true;
             }
             session.PendingChunks.Remove(key);
@@ -493,8 +632,45 @@ namespace SiemensMCPServer.Extensions
             });
         }
 
+        private static string ExtractRootSymbol(string? symbol)
+        {
+            if (string.IsNullOrEmpty(symbol)) return "";
+            int dot = symbol!.IndexOf('.');
+            int brk = symbol.IndexOf('[');
+            int cut = dot >= 0 && brk >= 0 ? Math.Min(dot, brk) : (dot >= 0 ? dot : brk);
+            return cut > 0 ? symbol.Substring(0, cut) : symbol;
+        }
+
+        private static void IndexRow(CompiledView view, LadV16CrossReferences.XrefRow row)
+        {
+            if (!string.IsNullOrEmpty(row.Block))
+            {
+                if (!view.RowsByBlock.TryGetValue(row.Block, out var bList))
+                    view.RowsByBlock[row.Block] = bList = new List<LadV16CrossReferences.XrefRow>();
+                bList.Add(row);
+            }
+
+            void AddRoot(string? raw, HashSet<string> dedup)
+            {
+                string root = ExtractRootSymbol(raw);
+                if (root.Length == 0 || !dedup.Add(root)) return;
+                if (!view.RowsByRootSymbol.TryGetValue(root, out var rList))
+                    view.RowsByRootSymbol[root] = rList = new List<LadV16CrossReferences.XrefRow>();
+                rList.Add(row);
+            }
+
+            var seenRoots = new HashSet<string>(Names);
+            AddRoot(row.Symbol, seenRoots);
+            if (!row.IsHmi && row.Address.Length != 0) AddRoot(row.Address, seenRoots);
+            if (row.IsHmi)
+            {
+                AddRoot(row.Tag, seenRoots);
+                if (row.ControllerSymbol.Length != 0) AddRoot(row.ControllerSymbol, seenRoots);
+            }
+        }
+
         /// <summary>
-        /// 按会话 revision 延迟编译全仓视图（合并 PLC 行 + 跨连接 HMI 绑定 + 正反向调用图），同 revision 下多次查询零重算。
+        /// 按会话 revision 延迟编译全仓视图（合并 PLC 行 + 缓存 HMI 分析复用 + 倒排索引 + 正反向调用图），同 revision 下多次查询零重算。
         /// </summary>
         private static CompiledView EnsureCompiledView(IndexSession session)
         {
@@ -524,6 +700,7 @@ namespace SiemensMCPServer.Extensions
                 foreach (var row in res.PlcRows)
                 {
                     view.AllRows.Add(row);
+                    IndexRow(view, row);
                     if (row.Access == "call" && (row.Scope == "block" || row.Scope == "instruction") &&
                         !string.IsNullOrEmpty(row.Block) && !string.IsNullOrEmpty(row.Symbol))
                     {
@@ -545,8 +722,25 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            view.HmiRows = LadV16CrossReferences.ResolveHmiBindings(hmiInputs, declarations, session.Mappings, view.Limitations);
-            view.AllRows.AddRange(view.HmiRows);
+            if (hmiInputs.Count > 0)
+            {
+                if (session.CachedHmiReport == null || session.CachedHmiRevision != session.HmiRevision)
+                {
+                    session.CachedHmiReport = HmiReferenceAnalyzer.Analyze(new HmiAnalysisInput { Resources = hmiInputs.ToArray() });
+                    session.CachedHmiRevision = session.HmiRevision;
+                }
+                view.HmiRows = LadV16CrossReferences.ResolveHmiBindingsFromReport(session.CachedHmiReport, declarations, session.Mappings, view.Limitations);
+                foreach (var hRow in view.HmiRows)
+                {
+                    view.AllRows.Add(hRow);
+                    IndexRow(view, hRow);
+                }
+            }
+            else
+            {
+                session.CachedHmiReport = null;
+                session.CachedHmiRevision = session.HmiRevision;
+            }
             session.CachedView = view;
             return view;
         }
@@ -564,6 +758,28 @@ namespace SiemensMCPServer.Extensions
             return false;
         }
 
+        private static IReadOnlyList<LadV16CrossReferences.XrefRow> SelectCandidateRows(CompiledView view, string symbol, string block)
+        {
+            IReadOnlyList<LadV16CrossReferences.XrefRow>? symCandidates = null;
+            if (!string.IsNullOrEmpty(symbol))
+            {
+                string root = ExtractRootSymbol(symbol);
+                symCandidates = view.RowsByRootSymbol.TryGetValue(root, out var list)
+                    ? (IReadOnlyList<LadV16CrossReferences.XrefRow>)list
+                    : Array.Empty<LadV16CrossReferences.XrefRow>();
+            }
+            IReadOnlyList<LadV16CrossReferences.XrefRow>? blockCandidates = null;
+            if (!string.IsNullOrEmpty(block))
+            {
+                blockCandidates = view.RowsByBlock.TryGetValue(block, out var list)
+                    ? (IReadOnlyList<LadV16CrossReferences.XrefRow>)list
+                    : Array.Empty<LadV16CrossReferences.XrefRow>();
+            }
+            if (symCandidates != null && blockCandidates != null)
+                return symCandidates.Count <= blockCandidates.Count ? symCandidates : blockCandidates;
+            return symCandidates ?? blockCandidates ?? view.AllRows;
+        }
+
         private static JsonElement QueryLocked(SessionInput input)
         {
             var session = RequireSessionLocked(input.SessionId);
@@ -571,16 +787,23 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("offset must be >= 0 and maxItems must be 1..200.");
             var view = EnsureCompiledView(session);
 
-            var matched = new List<object>();
-            foreach (var row in view.AllRows)
+            // 倒排索引筛选 + 仅对当前分页窗口 [offset, offset + maxItems) 装箱匿名对象，彻底消除百万行全量分配
+            var candidates = SelectCandidateRows(view, input.Symbol, input.Block);
+            var pageItems = new List<object>(Math.Min(input.MaxItems, candidates.Count));
+            int totalMatched = 0;
+            int endExclusive = input.Offset + input.MaxItems;
+            for (int i = 0; i < candidates.Count; i++)
             {
+                var row = candidates[i];
                 if (!RowMatchesSymbol(row, input.Symbol, input.Exact)) continue;
                 if (!string.IsNullOrEmpty(input.DeviceId) &&
                     !Names.Equals(row.PlcId, input.DeviceId) && !Names.Equals(row.HmiId, input.DeviceId)) continue;
                 if (!string.IsNullOrEmpty(input.Block) && !Names.Equals(row.Block, input.Block)) continue;
                 if (!string.IsNullOrEmpty(input.Access) && !Names.Equals(row.Access, input.Access)) continue;
                 if (!string.IsNullOrEmpty(input.Language) && !Names.Equals(row.Language, input.Language)) continue;
-                matched.Add(row.ToWireObject());
+                if (totalMatched >= input.Offset && totalMatched < endExclusive)
+                    pageItems.Add(row.ToWireObject());
+                totalMatched++;
             }
 
             return ExtensionWire.Json(new
@@ -597,7 +820,7 @@ namespace SiemensMCPServer.Extensions
                 skippedProtected = session.SkippedProtected.OrderBy(x => x, StringComparer.Ordinal).Take(100).ToArray(),
                 limitations = view.Limitations.OrderBy(x => x, StringComparer.Ordinal).Take(100).ToArray(),
                 limitationCount = view.Limitations.Count,
-                page = HmiAnalysisOperations.Page(matched, input.Offset, input.MaxItems),
+                page = new { total = totalMatched, offset = input.Offset, count = pageItems.Count, hasMore = input.Offset + pageItems.Count < totalMatched, items = pageItems.ToArray() },
                 scope = "Session-indexed V16 exports only. Excludes protected code, scripts, indirect aliases and runtime state."
             });
         }
@@ -636,7 +859,7 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            foreach (var row in view.AllRows)
+            foreach (var row in SelectCandidateRows(view, input.Symbol, ""))
             {
                 if (!string.IsNullOrEmpty(input.DeviceId) &&
                     !Names.Equals(row.PlcId, input.DeviceId) && !Names.Equals(row.HmiId, input.DeviceId)) continue;
@@ -796,21 +1019,30 @@ namespace SiemensMCPServer.Extensions
                 .OrderBy(g => g.Key, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.Count());
 
-            // 热点符号与多点写入（潜在双线圈/并发写嫌疑）
-            var symbolStats = new Dictionary<string, (int total, int reads, int writes, int calls, int hmi, HashSet<string> writeSites)>(Names);
+            // 热点符号与多点写入（按 (PlcId, Symbol) 隔离统计并过滤 LocalVariable，防止多 PLC 同名或局部变量误报）
+            var symbolStats = new Dictionary<string, (int total, int reads, int writes, int calls, int hmi)>(Names);
+            var globalWriteSites = new Dictionary<string, (string plcId, string symbol, int writes, HashSet<string> sites)>(Names);
             var unresolvedCalls = new HashSet<string>(Names);
 
             foreach (var row in view.AllRows)
             {
                 if (string.IsNullOrEmpty(row.Symbol)) continue;
                 if (!symbolStats.TryGetValue(row.Symbol, out var st))
-                    st = (0, 0, 0, 0, 0, new HashSet<string>(Names));
+                    st = (0, 0, 0, 0, 0);
                 st.total++;
                 if (row.Access == "read" || row.Access == "readWrite") st.reads++;
                 if (row.Access == "write" || row.Access == "readWrite")
                 {
                     st.writes++;
-                    st.writeSites.Add(row.PlcId + ":" + row.Block + "#" + row.Network);
+                    if (!string.Equals(row.Scope, "LocalVariable", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string wKey = row.PlcId + "\n" + row.Symbol;
+                        if (!globalWriteSites.TryGetValue(wKey, out var wst))
+                            wst = (row.PlcId, row.Symbol, 0, new HashSet<string>(Names));
+                        wst.writes++;
+                        wst.sites.Add(row.PlcId + ":" + row.Block + "#" + row.Network);
+                        globalWriteSites[wKey] = wst;
+                    }
                 }
                 if (row.Access == "call")
                 {
@@ -836,18 +1068,19 @@ namespace SiemensMCPServer.Extensions
                     hmiBindings = p.Value.hmi
                 }).ToArray();
 
-            var multiWriters = symbolStats
-                .Where(p => p.Value.writeSites.Count >= 2)
-                .OrderByDescending(p => p.Value.writeSites.Count)
-                .ThenByDescending(p => p.Value.writes)
-                .ThenBy(p => p.Key, StringComparer.Ordinal)
+            var multiWriters = globalWriteSites.Values
+                .Where(p => p.sites.Count >= 2)
+                .OrderByDescending(p => p.sites.Count)
+                .ThenByDescending(p => p.writes)
+                .ThenBy(p => p.symbol, StringComparer.Ordinal)
                 .Take(topN)
                 .Select(p => new
                 {
-                    symbol = p.Key,
-                    distinctWriteSites = p.Value.writeSites.Count,
-                    totalWrites = p.Value.writes,
-                    sampleSites = p.Value.writeSites.OrderBy(x => x, StringComparer.Ordinal).Take(8).ToArray()
+                    plcId = p.plcId,
+                    symbol = p.symbol,
+                    distinctWriteSites = p.sites.Count,
+                    totalWrites = p.writes,
+                    sampleSites = p.sites.OrderBy(x => x, StringComparer.Ordinal).Take(8).ToArray()
                 }).ToArray();
 
             return ExtensionWire.Json(new

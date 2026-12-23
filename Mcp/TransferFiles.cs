@@ -129,24 +129,70 @@ namespace SiemensMCPServer.Mcp
             }
         }
         // Exclude volatile export headers/IDs; retain authored values, open links, sidecars, and file names.
+        // 单趟读盘 + 单次 XML 解析 + O(N) 递归空白裁剪，消除原实现的 2 次读盘、3 次 SHA256 与 3 次 XDocument.Load。
         internal static string SemanticHash(string directory)
         {
-            return TextListDocument.Hash(string.Join("\n", Inventory(directory).Select(f => {
-                string file = System.IO.Path.Combine(directory, f.Path);
-                if (!f.Path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)) return f.Path + ":" + f.Sha256;
-                var doc = Xml(NativeXmlValidation.Read(File.ReadAllBytes(file)));
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) throw new DirectoryNotFoundException("Transfer directory does not exist.");
+            var entries = new List<(string RelPath, string FullPath)>();
+            long total = 0;
+            CollectFiles(directory, directory, entries, ref total, 0);
+            if (entries.Count == 0) throw new ArgumentException("No files to transfer.");
+            entries.Sort((a, b) => StringComparer.Ordinal.Compare(a.RelPath, b.RelPath));
+
+            var parts = new string[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var item = entries[i];
+                var fileInfo = new FileInfo(item.FullPath);
+                fileInfo.Refresh();
+                if ((fileInfo.Attributes & FileAttributes.ReparsePoint) != 0) throw new ArgumentException("Linked files are not supported.");
+                long size = fileInfo.Length;
+                byte[] bytes = File.ReadAllBytes(item.FullPath);
+                if (bytes.LongLength != size) throw new IOException("Source file length changed during semantic hash.");
+                if (!item.RelPath.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+                {
+                    parts[i] = item.RelPath + ":" + TextListDocument.Hash(bytes);
+                    continue;
+                }
+                var doc = NativeXmlValidation.ReadDocument(bytes);
                 if (doc.Root?.Name.LocalName == "Document")
                     foreach (var header in doc.Root.Elements().Where(e => e.Name.LocalName == "DocumentInfo").ToArray()) header.Remove();
                 NativeXmlIds.Normalize(doc);
-                foreach (var element in doc.Descendants())
+                if (doc.Root != null) StripFormattingWhitespace(doc.Root, false);
+                parts[i] = item.RelPath + ":" + doc.ToString(SaveOptions.DisableFormatting);
+            }
+            return TextListDocument.Hash(string.Join("\n", parts));
+        }
+        private static void CollectFiles(string root, string directory, List<(string RelPath, string FullPath)> result, ref long total, int depth)
+        {
+            if (depth > 32 || (File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0) throw new ArgumentException("Linked directories or excessive nesting are not supported.");
+            var entries = new DirectoryInfo(directory).GetFileSystemInfos();
+            foreach (var file in entries.OfType<FileInfo>().OrderBy(f => f.FullName, StringComparer.Ordinal))
+            {
+                file.Refresh();
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0) throw new ArgumentException("Linked files are not supported.");
+                long size = file.Length; total += size;
+                if (size > 64 * 1024 * 1024 || total > 512 * 1024 * 1024 || result.Count >= 10000) throw new ArgumentException("Transfer exceeds file/count/size limits.");
+                string rel = file.FullName.Substring(root.Length).TrimStart('\\', '/').Replace('\\', '/');
+                result.Add((rel, file.FullName));
+            }
+            foreach (var child in entries.OfType<DirectoryInfo>().OrderBy(f => f.FullName, StringComparer.Ordinal))
+                CollectFiles(root, child.FullName, result, ref total, depth + 1);
+        }
+        private static void StripFormattingWhitespace(XElement element, bool insideText)
+        {
+            bool inText = insideText || element.Name.LocalName == "Text";
+            if (!inText && element.HasElements)
+            {
+                XNode? cur = element.FirstNode;
+                while (cur != null)
                 {
-                    // Text may contain meaningful whitespace between styled runs.
-                    // Preserve it throughout the authored Text subtree, including body/p markup.
-                    if (element.HasElements && !element.AncestorsAndSelf().Any(e => e.Name.LocalName == "Text"))
-                        element.Nodes().OfType<XText>().Where(t => string.IsNullOrWhiteSpace(t.Value)).Remove();
+                    XNode? next = cur.NextNode;
+                    if (cur is XText textNode && string.IsNullOrWhiteSpace(textNode.Value)) textNode.Remove();
+                    cur = next;
                 }
-                return f.Path + ":" + doc.ToString(SaveOptions.DisableFormatting);
-            })));
+            }
+            foreach (var child in element.Elements()) StripFormattingWhitespace(child, inText);
         }
     }
 }

@@ -136,6 +136,7 @@ namespace SiemensMCPServer.Mcp
     {
         private readonly Process process;
         private StreamWriter? input;
+        private ExtensionLineReader? outputReader;
         private Task? stderrTask;
         private readonly int timeoutMs;
         private long nextId;
@@ -172,6 +173,7 @@ namespace SiemensMCPServer.Mcp
                 ResourceOwnership.Current.BindStartedWorker(resourceId, process);
                 bound = true;
                 input = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false, true), 65536) { AutoFlush = true };
+                outputReader = new ExtensionLineReader(process.StandardOutput);
                 // Drain stderr continuously with bounded retained diagnostics.
                 stderrTask = Task.Run(() => {
                     try { int c; while ((c = process.StandardError.Read()) >= 0) lock (errors) { if (errors.Length >= 4096) errors.Remove(0, 2048); errors.Append((char)c); } }
@@ -198,7 +200,7 @@ namespace SiemensMCPServer.Mcp
                 {
                     var io = Task.Run(() => {
                         this.input!.WriteLine(packet); this.input.Flush();
-                        string line = ExtensionWire.ReadLine(process.StandardOutput) ?? throw new IOException("Extension worker ended.");
+                        string line = outputReader!.ReadLine() ?? throw new IOException("Extension worker ended.");
                         return JsonSerializer.Deserialize<ExtensionResponse>(line, ExtensionWire.Options) ?? throw new IOException("Missing extension response.");
                     });
                     io.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
@@ -362,7 +364,25 @@ namespace SiemensMCPServer.Mcp
         {
             ExtensionBundle.ModuleName(module);
             lock (activation) {
-                if (!active.TryGetValue(module, out var loaded)) { loaded = Load(module, Registry()); active.Add(module, loaded); }
+                if (!active.TryGetValue(module, out var loaded))
+                {
+                    loaded = Load(module, Registry());
+                    active.Add(module, loaded);
+                }
+                else if (!loaded.Worker.Healthy)
+                {
+                    // 主 Worker 单次超时或异常退出后按同一已验证 Bundle 自动受控重建，保留当前 Generation 与 Local 池，避免模块永久锁死。
+                    var replacement = factory(loaded.Bundle);
+                    try
+                    {
+                        if (JsonSerializer.Serialize(replacement.Hello, ExtensionWire.Options) != JsonSerializer.Serialize(loaded.Worker.Hello, ExtensionWire.Options))
+                            throw new InvalidOperationException("Recovered primary worker catalog differs from its active generation.");
+                    }
+                    catch { replacement.Dispose(); throw; }
+                    var old = loaded.Worker;
+                    loaded.Worker = replacement;
+                    try { old.Dispose(); } catch { }
+                }
                 return loaded;
             }
         }

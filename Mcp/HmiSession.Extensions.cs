@@ -24,6 +24,7 @@ namespace SiemensMCPServer.Mcp
                     preview = projectTranslationWorkflow!.Preview(fingerprint, ExtensionWire.Parse<ProjectTranslationEdits>(arguments));
                     break;
                 case "classicXml":
+                    RequireWriteTarget(path);
                     JsonElement generated = default;
                     preview = classicXmlWorkflow!.PreviewTransformed(targetId, path, fingerprint,
                         xml => { generated = manager.Execute(module, operation, new { snapshot = xml, arguments }); return generated.GetProperty("candidateXml").GetString()!; },
@@ -32,6 +33,7 @@ namespace SiemensMCPServer.Mcp
                 case "unifiedObject":
                     string screen = arguments.GetProperty("screenPath").GetString()!, item = arguments.GetProperty("itemPath").GetString()!;
                     if (path != screen) throw new ArgumentException("For Unified object previews, path must match arguments.screenPath.");
+                    RequireWriteTarget(screen, item);
                     preview = unifiedWorkflow!.PreviewTransformed(targetId, screen, item, fingerprint,
                         state => ExtensionWire.Parse<UnifiedObjectState>(manager.Execute(module, operation, new { snapshot = state, arguments }).GetProperty("state")), new { module, operation, arguments });
                     break;
@@ -41,6 +43,9 @@ namespace SiemensMCPServer.Mcp
                     if (!arguments.TryGetProperty("allowBlockReplacement", out var replacementScope) || replacementScope.ValueKind != JsonValueKind.True)
                         throw new ArgumentException("PLC source extensions require explicit allowBlockReplacement=true in the caller's arguments.");
                     var source = ExtensionWire.Parse<PlcSourceInput>(manager.Execute(module, operation, new { arguments }).GetProperty("source"));
+                    SafetyGuard.RequireNotSafetySource(source.Code, "preview_extension:plcSource");
+                    foreach (string declared in PlcSourceFiles.ExtractDeclaredNames(source.Code))
+                        RequireWriteTarget("", declared);
                     string directory = Path.Combine(artifactRoot, "plc-source-candidates", Guid.NewGuid().ToString("N"));
                     PlcSourceFiles.Write(directory, source);
                     preview = PreviewPlc("source", targetId, "", fingerprint, null, "", null, directory, true);

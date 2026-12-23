@@ -105,10 +105,20 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("每个模板需要且只能包含一个经典 HMI 画面或标签表。");
             if (document.Root.Elements().Any(e => e != resources[0] && e.Name != "Engineering" && e.Name != "DocumentInfo"))
                 throw new ArgumentException("模板含有未支持的根级数据；请单独导出目标资源。");
-            var nodes = document.Descendants().Take(50001).ToArray();
-            if (nodes.Length > 50000 || nodes.Any(e => e.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("模板超过 50000 个元素或 64 层。");
-            if (nodes.Attributes().Any(a => a.Name.LocalName == "UId") || nodes.Any(e => string.Equals((string?)e.Attribute("external"), "path", StringComparison.OrdinalIgnoreCase)))
-                throw new NotSupportedException("该构建器不处理 UId 格式或外部附件；请使用原生资源传输流程。");
+            int nodeCount = 0;
+            var stack = new Stack<(XElement El, int Depth)>();
+            stack.Push((document.Root, 0));
+            while (stack.Count > 0)
+            {
+                var (el, depth) = stack.Pop();
+                if (depth > 0)
+                {
+                    if (++nodeCount > 50000 || depth > 64) throw new ArgumentException("模板超过 50000 个元素或 64 层。");
+                    if (el.Attributes().Any(a => a.Name.LocalName == "UId") || string.Equals((string?)el.Attribute("external"), "path", StringComparison.OrdinalIgnoreCase))
+                        throw new NotSupportedException("该构建器不处理 UId 格式或外部附件；请使用原生资源传输流程。");
+                }
+                foreach (var child in el.Elements()) stack.Push((child, depth + 1));
+            }
             NativeXmlIds.Normalize(new XDocument(document));
             NativeXmlIds.VerifyReferences(resources[0], document); Name(ObjectName(resources[0]));
             return document;

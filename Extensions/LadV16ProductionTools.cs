@@ -16,13 +16,10 @@ namespace SiemensMCPServer.Extensions
     /// </summary>
     internal static class LadV16ProductionTools
     {
-        private static readonly Regex PhysicalIoAddr = new Regex(
-            @"^%[IQ][XBWD]?[0-9]+(?:\.[0-7])?$",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase,
-            TimeSpan.FromMilliseconds(200));
+        private const long MaxBatchTotalChars = 64L * 1024 * 1024;
 
-        private static readonly Regex AbsoluteOutputWrite = new Regex(
-            @"(?<![A-Za-z0-9_])%[QM][BWD]?[0-9]+(?:\.[0-7])?(?![A-Za-z0-9_])",
+        private static readonly Regex PhysicalIoAddr = new Regex(
+            @"^%[IQ](?:X[0-9]+\.[0-7]|[BWD][0-9]+|[0-9]+(?:\.[0-7])?)(?::P)?$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase,
             TimeSpan.FromMilliseconds(200));
 
@@ -35,7 +32,8 @@ namespace SiemensMCPServer.Extensions
         internal sealed class IoAuditInput
         {
             [JsonRequired] public string IoCsv { get; set; } = "";
-            [JsonRequired] public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
+            public string SessionId { get; set; } = "";
+            public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
             public LadV16CrossReferences.Mapping[] Mappings { get; set; } = Array.Empty<LadV16CrossReferences.Mapping>();
         }
 
@@ -66,10 +64,11 @@ namespace SiemensMCPServer.Extensions
             {
                 type = "object",
                 additionalProperties = false,
-                required = new[] { "ioCsv", "resources" },
+                required = new[] { "ioCsv" },
                 properties = new
                 {
-                    ioCsv = new { type = "string", minLength = 1, maxLength = 2097152, description = "电气图纸导出的标准 CSV 点表（支持中英文表头：符号/变量名、地址、数据类型、注释）。" },
+                    ioCsv = new { type = "string", minLength = 1, maxLength = 2097152, description = "电气图纸导出的标准 CSV 点表（支持逗号/分号/制表符分隔及中英文表头：符号/变量名、地址、数据类型、注释）。" },
+                    sessionId = new { type = "string", maxLength = 64, description = "可选：引用已建立的 xref_session_v16 会话 ID，零重解析地核验整仓千块级工程（可与 resources 二选一或合并）。" },
                     resources = res,
                     mappings = new
                     {
@@ -116,16 +115,42 @@ namespace SiemensMCPServer.Extensions
             };
         }
 
-        /// <summary>
-        /// 解析简单 RFC 4180 CSV 行，兼容引号字段与 UTF-8 BOM。
-        /// </summary>
-        private static List<string[]> ParseCsvRows(string text)
+        private static char DetectDelimiter(string clean)
         {
-            var rows = new List<string[]>();
-            var clean = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n');
+            int endOfFirstLine = clean.IndexOf('\n');
+            string header = endOfFirstLine >= 0 ? clean.Substring(0, endOfFirstLine) : clean;
+            int commas = 0, semis = 0, tabs = 0;
+            bool inQuotes = false;
+            foreach (char ch in header)
+            {
+                if (ch == '"') inQuotes = !inQuotes;
+                else if (!inQuotes)
+                {
+                    if (ch == ',') commas++;
+                    else if (ch == ';') semis++;
+                    else if (ch == '\t') tabs++;
+                }
+            }
+            if (semis > commas && semis >= tabs && semis > 0) return ';';
+            if (tabs > commas && tabs > semis && tabs > 0) return '\t';
+            return ',';
+        }
+
+        /// <summary>
+        /// 严格按 RFC 4180 解析 CSV 行：支持自动探测 ,/;/\t 分隔符、仅在字段起始位置进入引号模式（保留 2" 等英寸符）、
+        /// 拦截未闭合引号并保留原始 1-based 行号。
+        /// </summary>
+        private static List<(int lineNo, string[] cols)> ParseCsvRows(string text)
+        {
+            var rows = new List<(int, string[])>();
+            string clean = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n');
+            char delimiter = DetectDelimiter(clean);
             var row = new List<string>();
             var cell = new StringBuilder();
             bool inQuotes = false;
+            bool atFieldStart = true;
+            int currentLineNo = 1;
+            int rowStartLine = 1;
 
             for (int i = 0; i < clean.Length; i++)
             {
@@ -134,26 +159,55 @@ namespace SiemensMCPServer.Extensions
                 {
                     if (ch == '"')
                     {
-                        if (i + 1 < clean.Length && clean[i + 1] == '"') { cell.Append('"'); i++; }
-                        else inQuotes = false;
+                        if (i + 1 < clean.Length && clean[i + 1] == '"')
+                        {
+                            cell.Append('"');
+                            i++;
+                        }
+                        else
+                        {
+                            inQuotes = false;
+                        }
                     }
-                    else cell.Append(ch);
+                    else
+                    {
+                        if (ch == '\n') currentLineNo++;
+                        cell.Append(ch);
+                    }
                 }
                 else
                 {
-                    if (ch == '"') inQuotes = true;
-                    else if (ch == ',') { row.Add(cell.ToString().Trim()); cell.Clear(); }
+                    if (ch == '"' && atFieldStart)
+                    {
+                        inQuotes = true;
+                        atFieldStart = false;
+                    }
+                    else if (ch == delimiter)
+                    {
+                        row.Add(cell.ToString().Trim());
+                        cell.Clear();
+                        atFieldStart = true;
+                    }
                     else if (ch == '\n')
                     {
-                        row.Add(cell.ToString().Trim()); cell.Clear();
-                        if (row.Any(c => c.Length > 0)) rows.Add(row.ToArray());
+                        row.Add(cell.ToString().Trim());
+                        cell.Clear();
+                        if (row.Any(c => c.Length > 0)) rows.Add((rowStartLine, row.ToArray()));
                         row.Clear();
+                        currentLineNo++;
+                        rowStartLine = currentLineNo;
+                        atFieldStart = true;
                     }
-                    else cell.Append(ch);
+                    else
+                    {
+                        if (!char.IsWhiteSpace(ch)) atFieldStart = false;
+                        cell.Append(ch);
+                    }
                 }
             }
+            if (inQuotes) throw new ArgumentException("ioCsv 包含未闭合的双引号字段，请检查引号转义格式。");
             row.Add(cell.ToString().Trim());
-            if (row.Any(c => c.Length > 0)) rows.Add(row.ToArray());
+            if (row.Any(c => c.Length > 0)) rows.Add((rowStartLine, row.ToArray()));
             return rows;
         }
 
@@ -170,33 +224,64 @@ namespace SiemensMCPServer.Extensions
             };
         }
 
+        private static readonly Regex AddrDeInputPattern = new Regex(@"^E[XBWD]?[0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        private static readonly Regex AddrDeOutputPattern = new Regex(@"^A[XBWD]?[0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        private static readonly Regex AddrBarePrefixPattern = new Regex(@"^[IQM][XBWD]?[0-9]", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+        private static readonly Regex AddrBitXPattern = new Regex(@"^%[IQM]X[0-9]+\.[0-7](?::P)?$", RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+
         private static string NormalizeAddress(string raw)
         {
             string s = (raw ?? "").Trim().ToUpperInvariant();
-            if (s.Length > 0 && !s.StartsWith("%", StringComparison.Ordinal) && Regex.IsMatch(s, @"^[IQM][XBWD]?[0-9]"))
-                return "%" + s;
+            if (s.Length == 0) return "";
+            // 兼容德标图纸前缀 E(Eingang=%I) / A(Ausgang=%Q)
+            if (AddrDeInputPattern.IsMatch(s)) s = "%I" + s.Substring(1);
+            else if (AddrDeOutputPattern.IsMatch(s)) s = "%Q" + s.Substring(1);
+            else if (!s.StartsWith("%", StringComparison.Ordinal) && AddrBarePrefixPattern.IsMatch(s)) s = "%" + s;
+            // 统一 %IX0.0 / %QX0.0 / %MX0.0 与 %I0.0 / %Q0.0 / %M0.0 的等价位写法
+            if (AddrBitXPattern.IsMatch(s))
+                s = s.Substring(0, 2) + s.Substring(3);
             return s;
         }
 
+        private static string StripPeripheralSuffix(string normalizedAddr)
+        {
+            return normalizedAddr.EndsWith(":P", StringComparison.OrdinalIgnoreCase)
+                ? normalizedAddr.Substring(0, normalizedAddr.Length - 2)
+                : normalizedAddr;
+        }
+
         /// <summary>
-        /// 执行电气点表 CSV ↔ PLC 变量表/程序 ↔ HMI 绑定三方一致性核验。
+        /// 执行电气点表 CSV ↔ PLC 变量表/程序（XML + SCL）↔ HMI 绑定三方一致性核验。
         /// </summary>
         public static JsonElement RunIoAudit(JsonElement args)
         {
             var input = ExtensionWire.Parse<IoAuditInput>(args);
             if (string.IsNullOrWhiteSpace(input.IoCsv) || input.IoCsv.Length > 2 * 1024 * 1024)
                 throw new ArgumentException("ioCsv 不能为空且不能超过 2 MiB。");
-            if (input.Resources == null || input.Resources.Length == 0 || input.Resources.Length > 256)
-                throw new ArgumentException("resources 须包含 1..256 份导出资源。");
+            var sessionParsed = new List<LadV16CrossReferences.ParsedResource>();
+            var sessionMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(input.SessionId))
+            {
+                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out sessionParsed, out sessionMappings))
+                    throw new ArgumentException("找不到指定的 xref_session_v16 会话或会话已过期: " + input.SessionId);
+            }
+            var directResources = input.Resources ?? Array.Empty<LadV16CrossReferences.Resource>();
+            if (directResources.Length > 256)
+                throw new ArgumentException("单次直接传入的 resources 不能超过 256 份（更大工程请使用 sessionId）。");
+            if (sessionParsed.Count == 0 && directResources.Length == 0)
+                throw new ArgumentException("io_table_audit_v16 需要提供有效 sessionId 或 1..256 份 resources。");
 
             var rows = ParseCsvRows(input.IoCsv);
             if (rows.Count < 2) throw new ArgumentException("ioCsv 至少需要表头和 1 行数据。");
             if (rows.Count > 4097) throw new ArgumentException("ioCsv 最多支持 4096 行点表数据。");
 
+            bool hasReplacementChar = input.IoCsv.IndexOf('\uFFFD') >= 0;
+
             int symCol = -1, addrCol = -1, typeCol = -1, cmtCol = -1;
-            for (int i = 0; i < rows[0].Length; i++)
+            var headerCols = rows[0].cols;
+            for (int i = 0; i < headerCols.Length; i++)
             {
-                switch (ColumnRole(rows[0][i]))
+                switch (ColumnRole(headerCols[i]))
                 {
                     case "symbol" when symCol < 0: symCol = i; break;
                     case "address" when addrCol < 0: addrCol = i; break;
@@ -210,10 +295,12 @@ namespace SiemensMCPServer.Extensions
             var sheetBySymbol = new Dictionary<string, (int row, string address, string dataType, string comment)>(StringComparer.OrdinalIgnoreCase);
             var sheetByAddress = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var duplicateRows = new List<object>();
+            var duplicateAddresses = new List<object>();
 
             for (int r = 1; r < rows.Count; r++)
             {
-                var cols = rows[r];
+                int lineNo = rows[r].lineNo;
+                var cols = rows[r].cols;
                 string sym = symCol >= 0 && symCol < cols.Length ? cols[symCol].Trim().Trim('"') : "";
                 string addr = addrCol >= 0 && addrCol < cols.Length ? NormalizeAddress(cols[addrCol]) : "";
                 string dtype = typeCol >= 0 && typeCol < cols.Length ? cols[typeCol].Trim() : "";
@@ -222,56 +309,174 @@ namespace SiemensMCPServer.Extensions
                 string key = sym.Length > 0 ? sym : addr;
                 if (sheetBySymbol.ContainsKey(key))
                 {
-                    duplicateRows.Add(new { row = r + 1, symbol = key, address = addr, reason = "点表重复定义" });
+                    duplicateRows.Add(new { row = lineNo, symbol = key, address = addr, reason = "点表重复定义" });
                     continue;
                 }
-                sheetBySymbol[key] = (r + 1, addr, dtype, cmt);
-                if (addr.Length > 0 && !sheetByAddress.ContainsKey(addr)) sheetByAddress[addr] = key;
+                sheetBySymbol[key] = (lineNo, addr, dtype, cmt);
+                if (addr.Length > 0)
+                {
+                    string baseAddr = StripPeripheralSuffix(addr);
+                    if (sheetByAddress.TryGetValue(baseAddr, out var prevSym) && !string.Equals(prevSym, key, StringComparison.OrdinalIgnoreCase))
+                    {
+                        duplicateAddresses.Add(new
+                        {
+                            row = lineNo,
+                            address = addr,
+                            symbol = key,
+                            existingSymbol = prevSym,
+                            message = $"电气点表中物理地址 {addr} 同时分配给了 {prevSym} 与 {key}，存在严重接线冲突。"
+                        });
+                    }
+                    else
+                    {
+                        sheetByAddress[baseAddr] = key;
+                    }
+                }
             }
 
-            var plcDecls = new Dictionary<string, (string plc, string address)>(StringComparer.OrdinalIgnoreCase);
+            // 同步检出电气 CSV 点表内的跨位宽物理地址重叠（如 %QW0 与 %Q1.0、%MW10 与 %M10.0）
+            var sheetRanges = new List<(char Area, long StartBit, long EndBit, int Row, string Symbol, string Addr)>();
+            foreach (var kv in sheetBySymbol)
+            {
+                if (LadV16ProductionAudit.TryParseMemoryBitRange(kv.Value.address, out char area, out long sBit, out long eBit))
+                    sheetRanges.Add((area, sBit, eBit, kv.Value.row, kv.Key, kv.Value.address));
+            }
+            foreach (var grp in sheetRanges.GroupBy(x => x.Area))
+            {
+                var ordered = grp.OrderBy(x => x.StartBit).ThenBy(x => x.EndBit).ToList();
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    var a = ordered[i];
+                    for (int j = i + 1; j < ordered.Count; j++)
+                    {
+                        var b = ordered[j];
+                        if (b.StartBit > a.EndBit) break;
+                        if (string.Equals(StripPeripheralSuffix(a.Addr), StripPeripheralSuffix(b.Addr), StringComparison.OrdinalIgnoreCase)) continue;
+                        duplicateAddresses.Add(new
+                        {
+                            row = b.Row,
+                            address = b.Addr,
+                            symbol = b.Symbol,
+                            existingSymbol = a.Symbol,
+                            existingAddress = a.Addr,
+                            overlapKind = "cross_width_overlap",
+                            message = $"电气点表中物理地址 {b.Addr}({b.Symbol}) 与 {a.Addr}({a.Symbol}) 存在跨位宽位区间重叠。"
+                        });
+                    }
+                }
+            }
+
+            // 按 (plcId, symbol) 隔离存储，避免多 PLC 同名变量互相覆写
+            var plcDeclsBySymbol = new Dictionary<string, List<(string plc, string address, string dataType)>>(StringComparer.OrdinalIgnoreCase);
+            var seenPlcDeclKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var allDeclsList = new List<(string plc, string name, string address)>();
-            var usedSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedExactSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedRootSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var hmiInputs = new List<HmiResourceInput>();
+            long totalChars = 0;
             int nodeCounter = 0;
 
-            foreach (var r in input.Resources)
+            void AddUsedSymbol(string sym)
             {
-                if (!r.Xml.TrimStart().StartsWith("<", StringComparison.Ordinal)) continue;
-                var parsed = LadV16CrossReferences.ParseResource(r, 4 * 1024 * 1024, 500_000, ref nodeCounter);
+                if (string.IsNullOrWhiteSpace(sym)) return;
+                usedExactSymbols.Add(sym);
+                int cut = sym.IndexOfAny(new[] { '.', '[' });
+                usedRootSymbols.Add(cut > 0 ? sym.Substring(0, cut) : sym);
+            }
+
+            void ConsumeParsedIo(LadV16CrossReferences.ParsedResource parsed)
+            {
                 allDeclsList.AddRange(parsed.Declarations);
+
+                var typeLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var td in parsed.TagDeclarations)
+                {
+                    if (!string.IsNullOrWhiteSpace(td.name) && !string.IsNullOrWhiteSpace(td.dataType))
+                        typeLookup[td.plc + "\n" + td.name] = td.dataType;
+                }
+
                 foreach (var d in parsed.Declarations)
                 {
-                    if (!string.IsNullOrWhiteSpace(d.name) && !plcDecls.ContainsKey(d.name))
-                        plcDecls[d.name] = (d.plc, NormalizeAddress(d.address));
+                    if (string.IsNullOrWhiteSpace(d.name)) continue;
+                    string uniq = d.plc + "\n" + d.name;
+                    if (!seenPlcDeclKeys.Add(uniq)) continue;
+                    typeLookup.TryGetValue(uniq, out string? dt);
+                    if (!plcDeclsBySymbol.TryGetValue(d.name, out var list))
+                    {
+                        list = new List<(string, string, string)>();
+                        plcDeclsBySymbol[d.name] = list;
+                    }
+                    list.Add((d.plc, NormalizeAddress(d.address), dt ?? ""));
                 }
                 foreach (var row in parsed.PlcRows)
                 {
-                    if (!string.IsNullOrWhiteSpace(row.Symbol)) usedSymbols.Add(row.Symbol);
+                    if (!string.Equals(row.Access, "declaration", StringComparison.OrdinalIgnoreCase))
+                        AddUsedSymbol(row.Symbol);
                 }
                 if (parsed.IsHmi && parsed.HmiInput != null) hmiInputs.Add(parsed.HmiInput);
             }
 
+            foreach (var sp in sessionParsed) ConsumeParsedIo(sp);
+
+            foreach (var r in directResources)
+            {
+                if (r == null || !LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
+                    throw new ArgumentException("资源的 deviceId 和 path 必须为非空且合法字符串。");
+                if (r.Xml == null || r.Xml.Length > 4 * 1024 * 1024)
+                    throw new ArgumentException("单个资源内容不能超过 4 MiB。");
+                if ((totalChars += r.Xml.Length) > MaxBatchTotalChars)
+                    throw new ArgumentException("单次核验资源总大小不能超过 64 MiB。");
+
+                if (r.Xml.TrimStart().StartsWith("<", StringComparison.Ordinal))
+                {
+                    var parsed = LadV16CrossReferences.ParseResource(r, 4 * 1024 * 1024, 500_000, ref nodeCounter);
+                    ConsumeParsedIo(parsed);
+                }
+                else
+                {
+                    // 纳入纯文本 .scl 源文件中的符号引用，避免误报 unusedInLogic
+                    var scl = LadV16ProductionAudit.AnalyzePlainScl(r);
+                    foreach (string s in scl.ReferencedGlobalSymbols) AddUsedSymbol(s);
+                }
+            }
+
             var missingInPlc = new List<object>();
             var addressMismatches = new List<object>();
+            var dataTypeMismatches = new List<object>();
             var unusedInLogic = new List<object>();
 
             foreach (var kv in sheetBySymbol)
             {
                 string sym = kv.Key;
                 var entry = kv.Value;
-                if (plcDecls.TryGetValue(sym, out var plc))
+                if (plcDeclsBySymbol.TryGetValue(sym, out var plcEntries))
                 {
-                    if (entry.address.Length > 0 && plc.address.Length > 0 && !string.Equals(entry.address, plc.address, StringComparison.OrdinalIgnoreCase))
+                    foreach (var plc in plcEntries)
                     {
-                        addressMismatches.Add(new
+                        if (entry.address.Length > 0 && plc.address.Length > 0
+                            && !string.Equals(StripPeripheralSuffix(entry.address), StripPeripheralSuffix(plc.address), StringComparison.OrdinalIgnoreCase))
                         {
-                            symbol = sym,
-                            sheetAddress = entry.address,
-                            plcAddress = plc.address,
-                            plcId = plc.plc,
-                            message = $"变量 {sym} 的电气图纸地址 ({entry.address}) 与 PLC 变量表地址 ({plc.address}) 不一致。"
-                        });
+                            addressMismatches.Add(new
+                            {
+                                symbol = sym,
+                                sheetAddress = entry.address,
+                                plcAddress = plc.address,
+                                plcId = plc.plc,
+                                message = $"变量 {sym} 的电气图纸地址 ({entry.address}) 与 PLC({plc.plc}) 变量表地址 ({plc.address}) 不一致。"
+                            });
+                        }
+                        if (entry.dataType.Length > 0 && plc.dataType.Length > 0
+                            && !string.Equals(entry.dataType, plc.dataType, StringComparison.OrdinalIgnoreCase))
+                        {
+                            dataTypeMismatches.Add(new
+                            {
+                                symbol = sym,
+                                sheetDataType = entry.dataType,
+                                plcDataType = plc.dataType,
+                                plcId = plc.plc,
+                                message = $"变量 {sym} 的电气图纸数据类型 ({entry.dataType}) 与 PLC({plc.plc}) 声明类型 ({plc.dataType}) 不一致。"
+                            });
+                        }
                     }
                 }
                 else
@@ -286,8 +491,7 @@ namespace SiemensMCPServer.Extensions
                     });
                 }
 
-                bool used = usedSymbols.Any(u => string.Equals(u, sym, StringComparison.OrdinalIgnoreCase)
-                    || u.StartsWith(sym + ".", StringComparison.OrdinalIgnoreCase));
+                bool used = usedExactSymbols.Contains(sym) || usedRootSymbols.Contains(sym);
                 if (!used)
                 {
                     unusedInLogic.Add(new { symbol = sym, sheetAddress = entry.address, comment = entry.comment });
@@ -296,26 +500,30 @@ namespace SiemensMCPServer.Extensions
 
             // 找出 PLC 变量表声明了物理 %I/%Q 地址但点表里漏登的条目
             var undeclaredPhysicalInPlc = new List<object>();
-            foreach (var kv in plcDecls)
+            foreach (var kv in plcDeclsBySymbol)
             {
                 string sym = kv.Key;
-                string addr = kv.Value.address;
-                if (addr.Length > 0 && PhysicalIoAddr.IsMatch(addr)
-                    && !sheetBySymbol.ContainsKey(sym)
-                    && !sheetByAddress.ContainsKey(addr))
+                foreach (var entry in kv.Value)
                 {
-                    undeclaredPhysicalInPlc.Add(new
+                    string addr = entry.address;
+                    string baseAddr = StripPeripheralSuffix(addr);
+                    if (addr.Length > 0 && PhysicalIoAddr.IsMatch(addr)
+                        && !sheetBySymbol.ContainsKey(sym)
+                        && !sheetByAddress.ContainsKey(baseAddr))
                     {
-                        plcId = kv.Value.plc,
-                        symbol = sym,
-                        plcAddress = addr,
-                        message = $"PLC 变量表包含物理 I/O {sym} ({addr})，但电气点表未登记。"
-                    });
+                        undeclaredPhysicalInPlc.Add(new
+                        {
+                            plcId = entry.plc,
+                            symbol = sym,
+                            plcAddress = addr,
+                            message = $"PLC({entry.plc}) 变量表包含物理 I/O {sym} ({addr})，但电气点表未登记。"
+                        });
+                    }
                 }
             }
 
-            // 核对 HMI 画面绑定状态
-            var mapDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            // 核对 HMI 画面绑定状态（合并会话映射与显式 mappings，先计算真实总数再截断输出）
+            var mapDict = new Dictionary<string, string>(sessionMappings, StringComparer.OrdinalIgnoreCase);
             foreach (var m in input.Mappings ?? Array.Empty<LadV16CrossReferences.Mapping>())
             {
                 if (LadV16CrossReferences.Valid(m.HmiId) && LadV16CrossReferences.Valid(m.Connection) && LadV16CrossReferences.Valid(m.PlcId))
@@ -323,81 +531,214 @@ namespace SiemensMCPServer.Extensions
             }
             var gaps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var hmiRows = LadV16CrossReferences.ResolveHmiBindings(hmiInputs, allDeclsList, mapDict, gaps);
-            var brokenHmi = hmiRows
+            var brokenHmiAll = hmiRows
                 .Where(h => h.Status == "unmapped" || h.Status == "unresolved" || h.Status == "ambiguous")
-                .Select(h => (object)new { h.HmiId, h.Screen, h.Control, h.Tag, h.ControllerSymbol, h.Status })
-                .Take(64)
-                .ToArray();
+                .ToList();
 
             bool consistent = duplicateRows.Count == 0
+                && duplicateAddresses.Count == 0
                 && missingInPlc.Count == 0
                 && addressMismatches.Count == 0
+                && dataTypeMismatches.Count == 0
                 && undeclaredPhysicalInPlc.Count == 0
-                && brokenHmi.Length == 0;
+                && brokenHmiAll.Count == 0;
 
             return ExtensionWire.Json(new
             {
                 ok = true,
                 consistent,
                 sheetRows = sheetBySymbol.Count,
-                plcDeclaredCount = plcDecls.Count,
+                plcDeclaredCount = seenPlcDeclKeys.Count,
+                encodingWarning = hasReplacementChar ? "检测到 UTF-8 替换字符 (\\uFFFD)，原始 CSV 可能为 GBK/ANSI 编码，请先转为 UTF-8 后复核。" : null,
                 counts = new
                 {
                     duplicateRows = duplicateRows.Count,
+                    duplicateAddresses = duplicateAddresses.Count,
                     missingInPlcDeclarations = missingInPlc.Count,
                     addressMismatches = addressMismatches.Count,
+                    dataTypeMismatches = dataTypeMismatches.Count,
                     undeclaredPhysicalInPlc = undeclaredPhysicalInPlc.Count,
                     unusedInLogic = unusedInLogic.Count,
-                    brokenHmiBindings = brokenHmi.Length
+                    brokenHmiBindings = brokenHmiAll.Count
                 },
                 duplicateRows = duplicateRows.Take(64).ToArray(),
+                duplicateAddresses = duplicateAddresses.Take(64).ToArray(),
                 missingInPlcDeclarations = missingInPlc.Take(64).ToArray(),
                 addressMismatches = addressMismatches.Take(64).ToArray(),
+                dataTypeMismatches = dataTypeMismatches.Take(64).ToArray(),
                 undeclaredPhysicalInPlc = undeclaredPhysicalInPlc.Take(64).ToArray(),
                 unusedInLogic = unusedInLogic.Take(64).ToArray(),
-                brokenHmiBindings = brokenHmi,
+                brokenHmiBindings = brokenHmiAll
+                    .Select(h => (object)new { h.HmiId, h.Screen, h.Control, h.Tag, h.ControllerSymbol, h.Status })
+                    .Take(64)
+                    .ToArray(),
                 readOnly = true,
                 nativeCompileVerified = false
             });
         }
 
-        private static bool IsSafetyContent(string text)
+        private sealed class ParsedDriftResource
         {
-            return text.IndexOf("S7_Failsafe", StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf("<ProgrammingLanguage>F_", StringComparison.OrdinalIgnoreCase) >= 0
-                || text.IndexOf("F_LAD", StringComparison.Ordinal) >= 0
-                || text.IndexOf("F_FBD", StringComparison.Ordinal) >= 0
-                || text.IndexOf("F_DB", StringComparison.Ordinal) >= 0
-                || text.IndexOf("F_STL", StringComparison.Ordinal) >= 0;
+            public LadV16CrossReferences.Resource Resource = null!;
+            public string RawSha = "";
+            public string SemanticSha = "";
+            public XDocument? Document;
+            public bool IsSafety;
         }
 
-        private static (int negatedContacts, HashSet<string> constants, HashSet<string> absOutputs) ExtractSemanticMetrics(string text)
+        /// <summary>
+        /// 单趟完成基线漂移资源的 XML 解析、语义哈希与安全属性判定，消除对同一变更 XML 重复执行 4 次 DOM 解析。
+        /// </summary>
+        private static ParsedDriftResource ParseDriftResource(LadV16CrossReferences.Resource r)
         {
-            int negated = 0;
-            var constants = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var absOutputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (Match m in AbsoluteOutputWrite.Matches(text).Cast<Match>().Take(64))
-                absOutputs.Add(m.Value.ToUpperInvariant());
-            foreach (Match m in TimeLiteral.Matches(text).Cast<Match>().Take(128))
-                constants.Add(m.Value.ToUpperInvariant());
-
+            string text = r.Xml ?? "";
+            string rawSha = TextListDocument.Hash(text);
             if (text.TrimStart().StartsWith("<", StringComparison.Ordinal))
             {
                 try
                 {
                     var doc = TransferFiles.Xml(text);
-                    negated = doc.Descendants().Count(e => e.Name.LocalName == "Negated"
-                        && string.Equals((string?)e.Attribute("Name"), "operand", StringComparison.OrdinalIgnoreCase));
-                    foreach (var c in doc.Descendants().Where(e => e.Name.LocalName == "ConstantValue").Take(256))
+                    bool safety = SafetyGuard.IsSafetyXml(doc, out _);
+                    string semSha;
+                    if (doc.Root != null)
                     {
-                        string v = c.Value.Trim();
-                        if (v.Length > 0 && v.Length <= 64) constants.Add(v);
+                        foreach (var info in doc.Root.Elements().Where(e => e.Name.LocalName == "DocumentInfo").ToArray())
+                            info.Remove();
+                        semSha = TextListDocument.Hash(doc.ToString(SaveOptions.DisableFormatting));
+                    }
+                    else
+                    {
+                        semSha = TextListDocument.Hash(text.Replace("\r\n", "\n").Trim());
+                    }
+                    return new ParsedDriftResource { Resource = r, RawSha = rawSha, SemanticSha = semSha, Document = doc, IsSafety = safety };
+                }
+                catch { }
+            }
+            return new ParsedDriftResource
+            {
+                Resource = r,
+                RawSha = rawSha,
+                SemanticSha = TextListDocument.Hash(text.Replace("\r\n", "\n").Trim()),
+                Document = null,
+                IsSafety = SafetyGuard.IsSafetySource(text, out _)
+            };
+        }
+
+        private sealed class SemanticMetrics
+        {
+            public Dictionary<string, int> NegatedInterlocks { get; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            public int TotalNegated => NegatedInterlocks.Values.Sum();
+            public HashSet<string> Constants { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            public HashSet<string> AbsOutputs { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        private static void Increment(Dictionary<string, int> map, string key)
+        {
+            map[key] = map.TryGetValue(key, out int count) ? count + 1 : 1;
+        }
+
+        private static SemanticMetrics ExtractSemanticMetrics(ParsedDriftResource parsedRes)
+        {
+            var r = parsedRes.Resource;
+            var metrics = new SemanticMetrics();
+            string text = r.Xml ?? "";
+
+            if (parsedRes.Document != null)
+            {
+                try
+                {
+                    var doc = parsedRes.Document;
+                    // 仅从非 TagTable 的代码区单趟提取绝对地址、时间常量与逐触点常闭互锁指纹（零二次解析）
+                    bool isTagTable = doc.Root?.Elements().Any(e => e.Name.LocalName == "SW.Tags.PlcTagTable") == true;
+                    if (!isTagTable)
+                    {
+                        foreach (var unit in doc.Descendants().Where(e => e.Name.LocalName == "SW.Blocks.CompileUnit"))
+                        {
+                            foreach (var tok in unit.Descendants().Where(e => e.Name.LocalName == "Token" || e.Name.LocalName == "Component" || e.Name.LocalName == "Address"))
+                            {
+                                string candidate = (string?)tok.Attribute("Text") ?? (string?)tok.Attribute("Name") ?? tok.Value;
+                                if (!string.IsNullOrEmpty(candidate) && candidate.IndexOf('%') >= 0)
+                                {
+                                    foreach (Match am in LadV16ProductionAudit.AbsoluteOutputOrMemory.Matches(candidate))
+                                        metrics.AbsOutputs.Add(am.Value.ToUpperInvariant());
+                                }
+                            }
+                            string netId = (string?)unit.Attribute("ID") ?? "?";
+                            var flg = unit.Descendants().FirstOrDefault(e => e.Name.LocalName == "FlgNet");
+                            if (flg != null)
+                            {
+                                XNamespace ns = flg.Name.Namespace;
+                                var parts = new Dictionary<string, XElement>(StringComparer.Ordinal);
+                                var partsEl = flg.Element(ns + "Parts");
+                                if (partsEl != null)
+                                {
+                                    foreach (var p in partsEl.Elements())
+                                    {
+                                        string uid = (string?)p.Attribute("UId") ?? "";
+                                        if (uid.Length > 0 && !parts.ContainsKey(uid)) parts[uid] = p;
+                                    }
+                                }
+                                var operandByPartUid = new Dictionary<string, string>(StringComparer.Ordinal);
+                                var wiresEl = flg.Element(ns + "Wires");
+                                if (wiresEl != null)
+                                {
+                                    foreach (var w in wiresEl.Elements(ns + "Wire"))
+                                    {
+                                        var ident = w.Elements(ns + "IdentCon").FirstOrDefault();
+                                        if (ident == null) continue;
+                                        string aUid = (string?)ident.Attribute("UId") ?? "";
+                                        if (!parts.TryGetValue(aUid, out var acc)) continue;
+                                        var symEl = acc.Element(ns + "Symbol");
+                                        if (symEl == null) continue;
+                                        string sym = string.Join(".", symEl.Elements().Where(x => x.Name.LocalName == "Component").Select(x => (string?)x.Attribute("Name") ?? ""));
+                                        foreach (var nc in w.Elements(ns + "NameCon"))
+                                        {
+                                            if (string.Equals((string?)nc.Attribute("Name"), "operand", StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                string pUid = (string?)nc.Attribute("UId") ?? "";
+                                                if (pUid.Length > 0) operandByPartUid[pUid] = sym;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                foreach (var neg in flg.Descendants(ns + "Negated"))
+                                {
+                                    if (!string.Equals((string?)neg.Attribute("Name"), "operand", StringComparison.OrdinalIgnoreCase)) continue;
+                                    string pUid = (string?)neg.Parent?.Attribute("UId") ?? "";
+                                    string opSym = operandByPartUid.TryGetValue(pUid, out var s) && s.Length > 0 ? s : ("uid:" + pUid);
+                                    Increment(metrics.NegatedInterlocks, "Net" + netId + ":" + opSym);
+                                }
+                            }
+                        }
+
+                        foreach (var c in doc.Descendants().Where(e => e.Name.LocalName == "ConstantValue"))
+                        {
+                            string v = c.Value.Trim();
+                            if (v.Length > 0 && v.Length <= 64) metrics.Constants.Add(v);
+                        }
+                        foreach (var nsNode in doc.Descendants().Where(e => e.Name.LocalName == "NetworkSource"))
+                        {
+                            foreach (Match m in TimeLiteral.Matches(nsNode.Value))
+                                metrics.Constants.Add(m.Value.ToUpperInvariant());
+                        }
                     }
                 }
                 catch { }
             }
-            return (negated, constants, absOutputs);
+            else
+            {
+                string stripped = SafetyGuard.StripSourceCommentsAndStrings(text);
+                var scl = LadV16ProductionAudit.AnalyzePlainScl(r);
+                foreach (string addr in scl.AbsoluteAddresses)
+                    metrics.AbsOutputs.Add(addr.ToUpperInvariant());
+                foreach (string neg in scl.NegatedExpressions)
+                    Increment(metrics.NegatedInterlocks, neg);
+                foreach (Match m in TimeLiteral.Matches(stripped))
+                    metrics.Constants.Add(m.Value.ToUpperInvariant());
+            }
+
+            return metrics;
         }
 
         /// <summary>
@@ -411,26 +752,35 @@ namespace SiemensMCPServer.Extensions
             if (input.CurrentResources == null || input.CurrentResources.Length == 0 || input.CurrentResources.Length > 256)
                 throw new ArgumentException("currentResources 须包含 1..256 份资源。");
 
-            var baseMap = new Dictionary<string, (LadV16CrossReferences.Resource res, string sha)>(StringComparer.OrdinalIgnoreCase);
+            long totalChars = 0;
+            var baseMap = new Dictionary<string, ParsedDriftResource>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in input.BaselineResources)
             {
-                if (!LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
+                if (r == null || !LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
                     throw new ArgumentException("baselineResources 包含非法 deviceId 或 path。");
+                if (r.Xml == null || r.Xml.Length > 4 * 1024 * 1024)
+                    throw new ArgumentException("baselineResources 中单个资源不能超过 4 MiB。");
+                if ((totalChars += r.Xml.Length) > MaxBatchTotalChars)
+                    throw new ArgumentException("基线漂移比对总资源大小不能超过 64 MiB。");
                 string key = r.DeviceId + "\n" + r.Path;
                 if (baseMap.ContainsKey(key))
                     throw new ArgumentException("baselineResources 包含重复路径: " + r.Path);
-                baseMap[key] = (r, TextListDocument.Hash(r.Xml ?? ""));
+                baseMap[key] = ParseDriftResource(r);
             }
 
-            var currMap = new Dictionary<string, (LadV16CrossReferences.Resource res, string sha)>(StringComparer.OrdinalIgnoreCase);
+            var currMap = new Dictionary<string, ParsedDriftResource>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in input.CurrentResources)
             {
-                if (!LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
+                if (r == null || !LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
                     throw new ArgumentException("currentResources 包含非法 deviceId 或 path。");
+                if (r.Xml == null || r.Xml.Length > 4 * 1024 * 1024)
+                    throw new ArgumentException("currentResources 中单个资源不能超过 4 MiB。");
+                if ((totalChars += r.Xml.Length) > MaxBatchTotalChars)
+                    throw new ArgumentException("基线漂移比对总资源大小不能超过 64 MiB。");
                 string key = r.DeviceId + "\n" + r.Path;
                 if (currMap.ContainsKey(key))
                     throw new ArgumentException("currentResources 包含重复路径: " + r.Path);
-                currMap[key] = (r, TextListDocument.Hash(r.Xml ?? ""));
+                currMap[key] = ParseDriftResource(r);
             }
 
             var findings = new List<object>();
@@ -446,41 +796,42 @@ namespace SiemensMCPServer.Extensions
                 bool inCurr = currMap.TryGetValue(key, out var c);
                 if (inBase && !inCurr)
                 {
-                    bool safety = IsSafetyContent(b.res.Xml);
+                    bool safety = b!.IsSafety;
                     if (safety) high++; else medium++;
                     findings.Add(new
                     {
                         severity = safety ? "high" : "medium",
                         code = safety ? "safety_resource_removed" : "resource_removed",
-                        deviceId = b.res.DeviceId,
-                        path = b.res.Path,
+                        deviceId = b.Resource.DeviceId,
+                        path = b.Resource.Path,
                         message = safety
-                            ? $"现场工程删除了基线中的安全程序块 {b.res.Path}！"
-                            : $"现场工程删除了基线资源 {b.res.Path}。"
+                            ? $"现场工程删除了基线中的安全程序块 {b.Resource.Path}！"
+                            : $"现场工程删除了基线资源 {b.Resource.Path}。"
                     });
                     continue;
                 }
                 if (!inBase && inCurr)
                 {
-                    bool safety = IsSafetyContent(c.res.Xml);
+                    bool safety = c!.IsSafety;
                     if (safety) high++; else medium++;
                     findings.Add(new
                     {
                         severity = safety ? "high" : "medium",
                         code = safety ? "safety_resource_added" : "resource_added",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
                         message = safety
-                            ? $"现场工程新增了基线外的安全程序块 {c.res.Path}，须经过安全认证复核。"
-                            : $"现场工程新增了基线外的资源 {c.res.Path}。"
+                            ? $"现场工程新增了基线外的安全程序块 {c.Resource.Path}，须经过安全认证复核。"
+                            : $"现场工程新增了基线外的资源 {c.Resource.Path}。"
                     });
                     continue;
                 }
 
-                if (string.Equals(b.sha, c.sha, StringComparison.Ordinal)) continue;
+                // 语义哈希一致时（例如仅 TIA 重导出导致 <DocumentInfo> 时间戳或缩进变化）不再误报漂移
+                if (string.Equals(b!.SemanticSha, c!.SemanticSha, StringComparison.Ordinal)) continue;
 
-                bool beforeSafety = IsSafetyContent(b.res.Xml);
-                bool afterSafety = IsSafetyContent(c.res.Xml);
+                bool beforeSafety = b.IsSafety;
+                bool afterSafety = c.IsSafety;
                 int beforeFindings = findings.Count;
 
                 if (beforeSafety || afterSafety)
@@ -490,31 +841,41 @@ namespace SiemensMCPServer.Extensions
                     {
                         severity = "high",
                         code = "safety_resource_modified",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
-                        message = $"安全程序资源 {c.res.Path} 内容与受控基线不一致，严禁未经安全评审继续运行！"
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
+                        message = $"安全程序资源 {c.Resource.Path} 内容与受控基线不一致，严禁未经安全评审继续运行！"
                     });
                 }
 
-                var bm = ExtractSemanticMetrics(b.res.Xml);
-                var cm = ExtractSemanticMetrics(c.res.Xml);
+                var bm = ExtractSemanticMetrics(b);
+                var cm = ExtractSemanticMetrics(c);
 
-                if (cm.negatedContacts < bm.negatedContacts)
+                // 按 (网络/块, 触点/条件) 集合级比对常闭/NOT 互锁删减，防止“删急停+别处加无关常闭”绕过总数对比
+                var removedInterlocks = new List<string>();
+                foreach (var kv in bm.NegatedInterlocks)
+                {
+                    cm.NegatedInterlocks.TryGetValue(kv.Key, out int afterCount);
+                    if (afterCount < kv.Value)
+                        removedInterlocks.Add(kv.Key);
+                }
+                if (removedInterlocks.Count > 0)
                 {
                     high++;
+                    removedInterlocks.Sort(StringComparer.OrdinalIgnoreCase);
                     findings.Add(new
                     {
                         severity = "high",
                         code = "negated_interlock_reduced",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
-                        beforeNegatedCount = bm.negatedContacts,
-                        afterNegatedCount = cm.negatedContacts,
-                        message = $"资源 {c.res.Path} 中常闭取反触点数量由 {bm.negatedContacts} 减少至 {cm.negatedContacts}，疑似存在互锁或安全条件被旁路风险。"
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
+                        beforeNegatedCount = bm.TotalNegated,
+                        afterNegatedCount = cm.TotalNegated,
+                        removedInterlocks = removedInterlocks.Take(32).ToArray(),
+                        message = $"资源 {c.Resource.Path} 中删减了原有常闭/NOT 互锁条件 ({string.Join(", ", removedInterlocks.Take(8))})，疑似存在互锁或安全条件被旁路风险。"
                     });
                 }
 
-                var newAbs = cm.absOutputs.Except(bm.absOutputs, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
+                var newAbs = cm.AbsOutputs.Except(bm.AbsOutputs, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
                 if (newAbs.Length > 0)
                 {
                     high++;
@@ -522,15 +883,15 @@ namespace SiemensMCPServer.Extensions
                     {
                         severity = "high",
                         code = "new_absolute_output_or_memory",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
                         addedAddresses = newAbs,
-                        message = $"资源 {c.res.Path} 新增了基线中不存在的绝对地址写入/引用 ({string.Join(", ", newAbs)})。"
+                        message = $"资源 {c.Resource.Path} 新增了基线中不存在的绝对地址写入/引用 ({string.Join(", ", newAbs)})。"
                     });
                 }
 
-                var removedConst = bm.constants.Except(cm.constants, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
-                var addedConst = cm.constants.Except(bm.constants, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
+                var removedConst = bm.Constants.Except(cm.Constants, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
+                var addedConst = cm.Constants.Except(bm.Constants, StringComparer.OrdinalIgnoreCase).OrderBy(x => x).ToArray();
                 if (removedConst.Length > 0 || addedConst.Length > 0)
                 {
                     medium++;
@@ -538,11 +899,11 @@ namespace SiemensMCPServer.Extensions
                     {
                         severity = "medium",
                         code = "timer_or_constant_changed",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
                         removed = removedConst,
                         added = addedConst,
-                        message = $"资源 {c.res.Path} 的时间设定值或常量字面量发生变化，请核对节拍与保护阈值。"
+                        message = $"资源 {c.Resource.Path} 的时间设定值或常量字面量发生变化，请核对节拍与保护阈值。"
                     });
                 }
 
@@ -553,17 +914,17 @@ namespace SiemensMCPServer.Extensions
                     {
                         severity = "low",
                         code = "non_critical_resource_modified",
-                        deviceId = c.res.DeviceId,
-                        path = c.res.Path,
-                        message = $"资源 {c.res.Path} 存在文本或非关键逻辑变更，未触发高/中风险篡改规则。"
+                        deviceId = c.Resource.DeviceId,
+                        path = c.Resource.Path,
+                        message = $"资源 {c.Resource.Path} 存在文本或非关键逻辑变更，未触发高/中风险篡改规则。"
                     });
                 }
             }
 
             bool drifted = findings.Count > 0;
             string riskLevel = high > 0 ? "high" : medium > 0 ? "medium" : low > 0 ? "low" : "none";
-            string beforeManifest = TextListDocument.Hash(string.Join("\n", baseMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(k => k.Key + "=" + k.Value.sha)));
-            string afterManifest = TextListDocument.Hash(string.Join("\n", currMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(k => k.Key + "=" + k.Value.sha)));
+            string beforeManifest = TextListDocument.Hash(string.Join("\n", baseMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(k => k.Key + "=" + k.Value.SemanticSha)));
+            string afterManifest = TextListDocument.Hash(string.Join("\n", currMap.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase).Select(k => k.Key + "=" + k.Value.SemanticSha)));
 
             return ExtensionWire.Json(new
             {
@@ -575,6 +936,7 @@ namespace SiemensMCPServer.Extensions
                 beforeManifestSha256 = beforeManifest,
                 afterManifestSha256 = afterManifest,
                 riskCounts = new { high, medium, low },
+                findingsTruncated = findings.Count > 64,
                 findings = findings.Take(64).ToArray(),
                 readOnly = true,
                 nativeCompileVerified = false

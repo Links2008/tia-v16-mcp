@@ -10,7 +10,7 @@
     <InternalsVisibleTo Include="SiemensMCPServer.Mock.Tests" />
     <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <Compile Include="../ThirdParty/TiaOpennessStudio/**/*.cs" Link="ThirdParty/%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="../Analysis/*.cs" Link="Analysis/%(Filename)%(Extension)" />
     <Compile Include="../Extensions/*.cs" Exclude="../Extensions/Program.cs" Link="Extensions/%(Filename)%(Extension)" />

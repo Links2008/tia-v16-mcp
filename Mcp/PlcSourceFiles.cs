@@ -22,17 +22,18 @@ namespace SiemensMCPServer.Mcp
         public bool CleanupSourceAfterGenerate { get; private set; }
         private string[] tokens = Array.Empty<string>();
         private static readonly Regex Lex = new Regex(
-            @"//[^\r\n]*|""[^""\r\n]*""|'(?:\$'|[^'\r\n])*'|[\p{L}\p{Nd}_]+|:=|<>|>=|<=|\S",
+            @"//[^\r\n]*|""[^""\r\n]*""|'(?:\$\$|\$'|[^'\r\n])*'|[\p{L}\p{Nd}_]+|:=|<>|>=|<=|\S",
             RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
         /// <summary>
-        /// 在保留引号字面量与行注释的前提下安全剥离配对的 (* ... *) 块注释；未闭合或孤立闭合符直接拒绝。
+        /// 在保留引号字面量与行注释的前提下安全剥离配对的 (* ... *) 与 /* ... */ 块注释；未闭合或孤立闭合符直接拒绝。
         /// </summary>
         private static string StripBlockComments(string code)
         {
-            if (code.IndexOf("(*", StringComparison.Ordinal) < 0 && code.IndexOf("*)", StringComparison.Ordinal) < 0)
+            if (code.IndexOf("(*", StringComparison.Ordinal) < 0 && code.IndexOf("*)", StringComparison.Ordinal) < 0 &&
+                code.IndexOf("/*", StringComparison.Ordinal) < 0 && code.IndexOf("*/", StringComparison.Ordinal) < 0)
                 return code;
             var sb = new StringBuilder(code.Length);
-            bool inLine = false, inBlock = false, inDouble = false, inSingle = false;
+            bool inLine = false, inParenBlock = false, inSlashBlock = false, inDouble = false, inSingle = false;
             for (int i = 0; i < code.Length; i++)
             {
                 char c = code[i];
@@ -43,9 +44,15 @@ namespace SiemensMCPServer.Mcp
                     if (c == '\r' || c == '\n') inLine = false;
                     continue;
                 }
-                if (inBlock)
+                if (inParenBlock)
                 {
-                    if (c == '*' && next == ')') { inBlock = false; sb.Append(' '); i++; }
+                    if (c == '*' && next == ')') { inParenBlock = false; sb.Append(' '); i++; }
+                    else if (c == '\r' || c == '\n') sb.Append(c);
+                    continue;
+                }
+                if (inSlashBlock)
+                {
+                    if (c == '*' && next == '/') { inSlashBlock = false; sb.Append(' '); i++; }
                     else if (c == '\r' || c == '\n') sb.Append(c);
                     continue;
                 }
@@ -58,18 +65,21 @@ namespace SiemensMCPServer.Mcp
                 if (inSingle)
                 {
                     sb.Append(c);
-                    if (c == '$' && next == '\'') { sb.Append(next); i++; }
+                    if (c == '$' && (next == '\'' || next == '$')) { sb.Append(next); i++; }
                     else if (c == '\'' || c == '\r' || c == '\n') inSingle = false;
                     continue;
                 }
                 if (c == '/' && next == '/') { inLine = true; sb.Append(c); continue; }
-                if (c == '(' && next == '*') { inBlock = true; sb.Append(' '); i++; continue; }
+                if (c == '(' && next == '*') { inParenBlock = true; sb.Append(' '); i++; continue; }
+                if (c == '/' && next == '*') { inSlashBlock = true; sb.Append(' '); i++; continue; }
                 if (c == '*' && next == ')') throw new ArgumentException("Unmatched SCL block comment terminator '*)' .");
+                if (c == '*' && next == '/') throw new ArgumentException("Unmatched SCL block comment terminator '*/' .");
                 if (c == '"') inDouble = true;
                 else if (c == '\'') inSingle = true;
                 sb.Append(c);
             }
-            if (inBlock) throw new ArgumentException("Unterminated SCL block comment '(* ... *)'.");
+            if (inParenBlock) throw new ArgumentException("Unterminated SCL block comment '(* ... *)'.");
+            if (inSlashBlock) throw new ArgumentException("Unterminated SCL block comment '/* ... */'.");
             return sb.ToString();
         }
         private static bool IsValidQuotedName(string token)
@@ -138,11 +148,23 @@ namespace SiemensMCPServer.Mcp
                 ("UDT","TYPE") => "PlcStruct", ("DB","DATA_BLOCK") => "GlobalDB",
                 _ => throw new NotSupportedException("Expected an SCL function or FB, DB, or UDT.")
             };
-            string[] markers = { "FUNCTION","FUNCTION_BLOCK","TYPE","DATA_BLOCK","ORGANIZATION_BLOCK",
-                "END_FUNCTION","END_FUNCTION_BLOCK","END_TYPE","END_DATA_BLOCK","END_ORGANIZATION_BLOCK" };
-            if (parts.Length<4 || parts.Last()!="END_"+parts[0] || parts.Count(p=>markers.Contains(p))!=2 ||
+            string[] startMarkers = { "FUNCTION", "FUNCTION_BLOCK", "TYPE", "DATA_BLOCK", "ORGANIZATION_BLOCK" };
+            string[] endMarkers = { "END_FUNCTION", "END_FUNCTION_BLOCK", "END_TYPE", "END_DATA_BLOCK", "END_ORGANIZATION_BLOCK" };
+            // 仅统计独立顶层声明起止，避免结构体/接口中合法的 "Type : Int;" 成员名误触发多声明拦截。
+            int topStarts = 0, topEnds = 0;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                if (endMarkers.Contains(parts[i])) { topEnds++; continue; }
+                if (startMarkers.Contains(parts[i]))
+                {
+                    bool isMemberDecl = i + 1 < parts.Length && parts[i + 1] == ":";
+                    bool isDotAccess = i > 0 && parts[i - 1] == ".";
+                    if (!isMemberDecl && !isDotAccess) topStarts++;
+                }
+            }
+            if (parts.Length < 4 || parts.Last() != "END_" + parts[0] || topStarts != 1 || topEnds != 1 ||
                 !IsValidQuotedName(parts[1]) ||
-                parts.Any(p=>p=="\"" || p=="'") || (kind=="GlobalDB" && !parts.Contains("VAR")))
+                parts.Any(p => p == "\"" || p == "'") || (kind == "GlobalDB" && !parts.Contains("VAR") && !parts.Contains("STRUCT")))
                 throw new ArgumentException("Select one quoted, named declaration. No multi-object or instance DB placement.");
             return new SourcePlacement { Name=parts[1].Trim('"'), Kind=kind, TargetGroup=group,
                 ReplaceExistingSource=replace, CleanupSourceAfterGenerate=cleanup, tokens=parts };
@@ -192,6 +214,27 @@ namespace SiemensMCPServer.Mcp
             var files = TransferFiles.Inventory(directory);
             if (files.Length != 2 || files.Any(f => f.Path != "source.json" && f.Path != source.FileName)) throw new ArgumentException("A source plan must contain only its metadata and native source file.");
             return source;
+        }
+        private static readonly Regex TopLevelDeclPattern = new Regex(
+            @"(?:^|\r|\n)\s*(?:FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK|TYPE)\s+(?:""(?<q>[^""\r\n]+)""|(?<u>[\p{L}_][\p{L}\p{Nd}_]*))",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+            TimeSpan.FromMilliseconds(500));
+
+        /// <summary>
+        /// 剥离注释与字符串后提取 PLC 外部源码中声明的全部顶层对象名（支持多声明文件），用于安全护栏与 ProtectedObjectPatterns 前置核验。
+        /// </summary>
+        internal static string[] ExtractDeclaredNames(string? code)
+        {
+            if (string.IsNullOrWhiteSpace(code)) return Array.Empty<string>();
+            string stripped = SafetyGuard.StripSourceCommentsAndStrings(code!);
+            var names = new System.Collections.Generic.List<string>();
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in TopLevelDeclPattern.Matches(stripped))
+            {
+                string raw = m.Groups["q"].Success ? m.Groups["q"].Value.Trim() : m.Groups["u"].Value.Trim();
+                if (raw.Length > 0 && seen.Add(raw)) names.Add(raw);
+            }
+            return names.ToArray();
         }
     }
 }

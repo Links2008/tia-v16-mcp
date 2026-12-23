@@ -76,8 +76,19 @@ namespace SiemensMCPServer.Analysis
             Name(input.Id, "controller ID");
             if (input.Content == null || input.Content.Length == 0 || input.Content.Length > 64 * 1024 * 1024) throw new ArgumentException("Controller XML must be within 64 MiB of characters.");
             var document = TransferFiles.Xml(input.Content);
-            var nodes = document.Descendants().Take(2000001).ToArray();
-            if (nodes.Length > 2000000 || nodes.Any(e => e.Ancestors().Take(65).Count() > 64)) throw new ArgumentException("Controller XML exceeds element/depth limits.");
+            if (document.Root != null)
+            {
+                int count = 0;
+                var dfs = new Stack<(XElement El, int Depth)>();
+                dfs.Push((document.Root, 0));
+                while (dfs.Count > 0)
+                {
+                    var (el, depth) = dfs.Pop();
+                    if (depth > 0 && (++count > 2000000 || depth > 64))
+                        throw new ArgumentException("Controller XML exceeds element/depth limits.");
+                    foreach (var child in el.Elements()) dfs.Push((child, depth + 1));
+                }
+            }
             ControllerDeclaration result = input.Format == "rockwell-l5x" ? Rockwell(document)
                 : input.Format == "plcopen-xml" ? PlcOpen(document) : throw new ArgumentException("format must be rockwell-l5x or plcopen-xml.");
             result.Id = input.Id; result.Format = input.Format; result.SourceSha256 = TextListDocument.Hash(input.Content);

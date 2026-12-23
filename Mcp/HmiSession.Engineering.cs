@@ -24,26 +24,123 @@ namespace SiemensMCPServer.Mcp
         }
         public EngineeringSnapshot ReadEngineering(string targetId, string path)
         {
-            var state = EngineeringNative.Read(ResolveEngineering(targetId, path), targetId, path);
-            if (!path.StartsWith("$projectGraphics", StringComparison.Ordinal)
-                && EngineeringNative.HasDynamicAncestor(FindEngineeringReference(targetId).Software, path)) state.ProtectInheritedDynamization();
+            var reference = FindEngineeringReference(targetId);
+            object node = ResolveEngineeringFor(reference, path);
+            return ReadEngineeringNode(reference, node, targetId, path);
+        }
+        private object ResolveEngineeringFor(SoftwareReference reference, string path)
+        {
+            const string graphics = "$projectGraphics";
+            if (path == graphics || path.StartsWith(graphics + "/", StringComparison.Ordinal))
+            {
+                if (reference.Family == "plc") throw new NotSupportedException("Project graphics are an HMI resource.");
+                object root = NativeProjectResources.Graphics(project!);
+                return EngineeringNative.Resolve(root, path == graphics ? "" : path.Substring(graphics.Length + 1));
+            }
+            return EngineeringNative.Resolve(reference.Software, path);
+        }
+        private static EngineeringSnapshot ReadEngineeringNode(SoftwareReference reference, object node, string targetId, string path)
+        {
+            var state = EngineeringNative.Read(node, targetId, path);
+            if (reference.Family != "plc" && !path.StartsWith("$projectGraphics", StringComparison.Ordinal)
+                && EngineeringNative.HasDynamicAncestor(reference.Software, path)) state.ProtectInheritedDynamization();
             return state;
         }
         public object ReadEngineeringObject(string targetId, string path)
         {
-            object node = ResolveEngineering(targetId, path);
-            var state = ReadEngineering(targetId, path);
+            var reference = FindEngineeringReference(targetId);
+            object node = ResolveEngineeringFor(reference, path);
+            var state = ReadEngineeringNode(reference, node, targetId, path);
             bool safetyProtected = SafetyGuard.IsSafetyObject(node, out _);
-            return new { fingerprint = state.Fingerprint, state, safetyProtected, sharedProjectGraphicsPath = FindEngineeringReference(targetId).Family == "plc" ? null : "$projectGraphics", fingerprintScope = "Returned attributes, child identities, and advertised operations; child content requires its own read." };
+            return new { fingerprint = state.Fingerprint, state, safetyProtected, sharedProjectGraphicsPath = reference.Family == "plc" ? null : "$projectGraphics", fingerprintScope = "Returned attributes, child identities, and advertised operations; child content requires its own read." };
         }
         public object PreviewEngineering(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits,
             string nativeType, CreationArgument[]? arguments, string sourceDirectory, bool overwrite)
+            => PreviewEngineeringCore(action, targetId, path, fingerprint, edits, nativeType, arguments, sourceDirectory, overwrite, null, null);
+        private object PreviewEngineeringCore(string action, string targetId, string path, string fingerprint, EngineeringEdit[]? edits,
+            string nativeType, CreationArgument[]? arguments, string sourceDirectory, bool overwrite,
+            Action<EngineeringPlan, string>? exportBefore, string? singleTargetName)
         {
-            RequireWriteTarget(path);
-            SafetyGuard.RequireNotSafety(ResolveEngineering(targetId, path), "preview:" + action);
+            string? targetObjectName = singleTargetName ?? (action == "create" ? ExtractCreationName(arguments) : null);
+            RequireWriteTarget(path, targetObjectName);
+            if (action == "edit" && edits != null)
+            {
+                foreach (var edit in edits)
+                    if (edit != null && string.Equals(edit.Attribute, "Name", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(edit.NewValue))
+                        RequireWriteTarget(path, edit.NewValue);
+            }
+            object resolved = ResolveEngineering(targetId, path);
+            SafetyGuard.RequireNotSafety(resolved, "preview:" + action);
+            if (action == "delete")
+                GuardDeleteSubtree(resolved, path, "preview:delete");
             if ((action == "import" || action == "bundle") && !string.IsNullOrWhiteSpace(sourceDirectory))
+            {
                 SafetyGuard.RequireNotSafetyDirectory(sourceDirectory, "preview:" + action);
-            return engineeringWorkflow!.Preview(action, targetId, path, fingerprint, edits, nativeType, arguments, sourceDirectory, overwrite);
+                GuardImportCandidateTargets(resolved, path, sourceDirectory, "preview:" + action);
+            }
+            return engineeringWorkflow!.Preview(action, targetId, path, fingerprint, edits, nativeType, arguments, sourceDirectory, overwrite,
+                exportBefore: exportBefore, singleTargetName: singleTargetName);
+        }
+        private static string? ExtractCreationName(CreationArgument[]? arguments)
+        {
+            if (arguments == null) return null;
+            foreach (var arg in arguments)
+                if (arg != null && string.Equals(arg.Name, "Name", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(arg.Value))
+                    return arg.Value;
+            return null;
+        }
+        private void GuardDeleteSubtree(object root, string rootPath, string action)
+        {
+            // 单趟同时执行 SafetyGuard、KnowHowProtected 与 ProtectedObjectPatterns 核验，
+            // 并将 SafeguardSettings 快照提至循环外，消除双重 COM 子树遍历与每节点重复读盘。
+            var guard = safeguards();
+            var stack = new Stack<(object node, string currentPath, int depth)>();
+            var visited = new HashSet<object>();
+            stack.Push((root, rootPath, 0));
+            int count = 0;
+            while (stack.Count > 0)
+            {
+                var (node, currentPath, depth) = stack.Pop();
+                if (node == null || !visited.Add(node)) continue;
+                if (++count > 20000 || depth > 64)
+                    throw new InvalidOperationException("Delete subtree inspection limit reached.");
+                SafetyGuard.RequireNotSafety(node, action);
+                var khProp = node.GetType().GetProperty("IsKnowHowProtected");
+                if (khProp != null && khProp.GetIndexParameters().Length == 0)
+                {
+                    try
+                    {
+                        if (khProp.GetValue(node, null) is bool kh && kh)
+                            throw new InvalidOperationException("Cannot delete container with Know-How protected object (" + action + ").");
+                    }
+                    catch (InvalidOperationException) { throw; }
+                    catch { }
+                }
+                if (depth > 0) guard.RequireWriteTarget(projectPath, currentPath);
+                IReadOnlyList<KeyValuePair<string, object>> children;
+                try { children = EngineeringNative.Children(node, ""); }
+                catch { continue; }
+                foreach (var child in children)
+                    stack.Push((child.Value, EngineeringNative.Join(currentPath, child.Key), depth + 1));
+            }
+        }
+        private void GuardImportCandidateTargets(object targetContainer, string path, string sourceDirectory, string action)
+        {
+            string[] xmlNames = SafetyGuard.ExtractXmlObjectNames(sourceDirectory);
+            if (xmlNames.Length == 0) return;
+            foreach (string xmlName in xmlNames)
+                RequireWriteTarget(path, xmlName);
+            // 前置核查目标容器中是否已有同名 F-CPU 安全对象，防止普通 XML 覆盖已有安全块。
+            IReadOnlyList<KeyValuePair<string, object>> existingChildren;
+            try { existingChildren = EngineeringNative.Children(targetContainer, ""); }
+            catch { return; }
+            var candidateSet = new HashSet<string>(xmlNames, StringComparer.OrdinalIgnoreCase);
+            foreach (var child in existingChildren)
+            {
+                string? existingName = Convert.ToString(child.Value.GetType().GetProperty("Name")?.GetValue(child.Value, null));
+                if (!string.IsNullOrWhiteSpace(existingName) && candidateSet.Contains(existingName!))
+                    SafetyGuard.RequireNotSafety(child.Value, action + ":overwrite-existing");
+            }
         }
         public object ApplyEngineeringPlan(string planId, string candidateSha256) { RequireProjectWrite(); return engineeringWorkflow!.Apply(planId, candidateSha256); }
         public object PreviewEngineeringBatch(EngineeringBatchItem[] items)
@@ -65,6 +162,7 @@ namespace SiemensMCPServer.Mcp
                 object target = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
                 SafetyGuard.RequireNotSafety(target, "validate-import");
                 SafetyGuard.RequireNotSafetyDirectory(directory, "validate-import");
+                GuardImportCandidateTargets(target, plan.Before.Path, directory, "validate-import");
                 TransferNative.ValidateImport(target, directory, plan.Overwrite);
                 return new[] { new { importPath = plan.Before.Path, sourceDirectory = "candidate-files" } };
             }
@@ -84,6 +182,7 @@ namespace SiemensMCPServer.Mcp
                 if (target != null)
                 {
                     SafetyGuard.RequireNotSafety(target, "validate-bundle");
+                    GuardImportCandidateTargets(target, resource.ImportPath, resourceDirectory, "validate-bundle");
                     TransferNative.ValidateImport(target, resourceDirectory, plan.Overwrite, skipExistingCycles: true);
                 }
             }
@@ -180,19 +279,33 @@ namespace SiemensMCPServer.Mcp
         private static string ParentPath(string path) { int i = path.LastIndexOf('/'); return i < 0 ? "" : path.Substring(0, i); }
         public object ApplyEngineering(EngineeringPlan plan)
         {
-            using (var exclusive = portal!.ExclusiveAccess("Codex HMI " + plan.Action))
+            using (var exclusive = portal!.ExclusiveAccess("TIA MCP " + plan.Action))
             {
-                RequireWriteTarget(plan.Before.Path, plan.Placement?.Name, explicitGroup: plan.Placement?.TargetGroup);
+                string? targetObjectName = plan.Placement?.Name ?? (plan.Action == "create" ? ExtractCreationName(plan.Arguments) : null);
+                RequireWriteTarget(plan.Before.Path, targetObjectName, explicitGroup: plan.Placement?.TargetGroup);
+                if (plan.Action == "edit" && plan.Candidate != null)
+                {
+                    var newName = plan.Candidate.Attributes.FirstOrDefault(a => string.Equals(a.Name, "Name", StringComparison.OrdinalIgnoreCase))?.Value;
+                    if (!string.IsNullOrWhiteSpace(newName)) RequireWriteTarget(plan.Before.Path, newName);
+                }
                 RequireOfflineIfPlc(plan.Before.TargetId); object node = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
                 SafetyGuard.RequireNotSafety(node, "apply:" + plan.Action);
+                if (plan.Action == "delete")
+                    GuardDeleteSubtree(node, plan.Before.Path, "apply:delete");
                 if (plan.Action == "import")
-                    SafetyGuard.RequireNotSafetyDirectory(Path.Combine(plan.Directory, "candidate-files"), "apply:import");
+                {
+                    string candidateDir = Path.Combine(plan.Directory, "candidate-files");
+                    SafetyGuard.RequireNotSafetyDirectory(candidateDir, "apply:import");
+                    GuardImportCandidateTargets(node, plan.Before.Path, candidateDir, "apply:import");
+                }
                 var current = ReadEngineering(plan.Before.TargetId, plan.Before.Path);
                 if (current.Fingerprint != plan.Before.Fingerprint) throw new InvalidOperationException("Object changed since preview; read it again.");
                 if (plan.Action == "import" || plan.Action == "bundle" || plan.Action == "delete" || plan.Action == "source")
                 {
                     string baseline = Path.Combine(plan.Directory, "apply-baseline");
-                    if (plan.SourceBlock != null) ExportSourceBaseline(plan, baseline, false);
+                    if (plan.Placement != null) ExportPlacedTargetBaseline(plan, baseline);
+                    else if (plan.SingleTargetName != null) ExportSinglePlcImportTarget(plan, baseline, after: false);
+                    else if (plan.SourceBlock != null || plan.DeclaredSourceTargets != null) ExportSourceBaseline(plan, baseline, false);
                     else ExportEngineering(plan.Before.TargetId, plan.Before.Path, baseline, true);
                     if (TransferFiles.SemanticHash(baseline) != plan.BaselineHash) throw new InvalidOperationException("Native resource content changed since preview.");
                 }
@@ -236,7 +349,8 @@ namespace SiemensMCPServer.Mcp
                             TransferNative.Import(node, Path.Combine(plan.Directory, "candidate-files"), plan.Overwrite, evidenceRoot: plan.Directory);
                             var imported = ReadEngineering(current.TargetId, current.Path);
                             if (imported.Errors.Length != 0) throw new InvalidOperationException("Import readback could not be inspected.");
-                            ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
+                            if (plan.SingleTargetName != null) ExportSinglePlcImportTarget(plan, Path.Combine(plan.Directory, "after-export"), after: true);
+                            else ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
                             result = new { nativeImportAccepted = true, contentEquality = "not asserted; inspect after-export and compile diagnostics", state = imported, fingerprint = imported.Fingerprint }; break;
                         case "bundle":
                             result = ImportBundle(plan);
@@ -245,7 +359,7 @@ namespace SiemensMCPServer.Mcp
                         case "source":
                             result = GeneratePlcSource(plan);
                             if (plan.Placement != null) break; // Native source readback verified inside ApplyPlacement.
-                            if (plan.SourceBlock != null) ExportSourceBaseline(plan, Path.Combine(plan.Directory, "after-export"), true);
+                            if (plan.SourceBlock != null || plan.DeclaredSourceTargets != null) ExportSourceBaseline(plan, Path.Combine(plan.Directory, "after-export"), true);
                             else ExportEngineering(current.TargetId, current.Path, Path.Combine(plan.Directory, "after-export"), true);
                             break;
                         default: throw new ArgumentException("Unknown engineering operation.");
@@ -255,6 +369,43 @@ namespace SiemensMCPServer.Mcp
                 }
                 return result;
             }
+        }
+        /// <summary>
+        /// 单目标 PLC XML 导入精准基线：通过原生 Find O(1) 定位同名对象，仅导出该单个对象（不存在则写轻量状态文件），
+        /// 消除 500 块父容器上的 3 次全组递归导出与 10000 文件上限崩盘。
+        /// </summary>
+        private void ExportSinglePlcImportTarget(EngineeringPlan plan, string directory, bool after)
+        {
+            Directory.CreateDirectory(directory);
+            string targetName = plan.SingleTargetName!;
+            object parentNode = ResolveEngineering(plan.Before.TargetId, plan.Before.Path);
+            string part = "n:" + Uri.EscapeDataString(targetName);
+            bool found = EngineeringNative.TryResolveStep(parentNode, part, out object? existing) && existing != null;
+            bool exportedXml = false;
+            string? note = null;
+            if (found && existing != null && TransferNative.ExportMethod(existing) != null)
+            {
+                try
+                {
+                    TransferNative.Export(existing, Path.Combine(directory, "target"));
+                    exportedXml = true;
+                }
+                catch (Exception ex) when (after)
+                {
+                    // 新导入未编译块在 V16 可能暂不可再次导出 XML，记录轻量状态不阻断提交。
+                    note = ex.GetBaseException().Message;
+                }
+            }
+            File.WriteAllText(Path.Combine(directory, "single-target.json"), JsonSerializer.Serialize(new
+            {
+                format = "v16-single-import-v1",
+                targetId = plan.Before.TargetId,
+                parentPath = plan.Before.Path,
+                targetName,
+                exists = found,
+                exportedXml,
+                note
+            }, JsonDefaults.Options), new UTF8Encoding(false));
         }
         private object ImportBundle(EngineeringPlan plan)
         {

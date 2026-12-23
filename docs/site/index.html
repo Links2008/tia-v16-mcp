@@ -144,7 +144,7 @@
       </div>
       <div>
         <label for="dirInput" id="dirLabel">安装目录（Windows 绝对路径）</label>
-        <input id="dirInput" type="text" value="C:/Apps/GXWorks2-MCP" />
+        <input id="dirInput" type="text" value="C:/TIA-MCP" />
       </div>
     </div>
     <div class="check-row" id="extraOptions"></div>
@@ -220,6 +220,13 @@
       box.innerHTML =
         `<label><input type="checkbox" id="optNative" /> ${lang === "zh" ? "连接本机博途 V16 原生模式 (--tia-version=V16)" : "Connect local TIA Portal V16 (--tia-version=V16)"}</label>` +
         `<label><input type="checkbox" id="optWrites" /> ${lang === "zh" ? "允许原生写入工程副本 (--allow-writes，请先备份)" : "Allow native writes (--allow-writes, backup first)"}</label>`;
+      const nativeEl = $("optNative");
+      const writesEl = $("optWrites");
+      if (nativeEl && writesEl) {
+        nativeEl.addEventListener("change", () => { if (!nativeEl.checked) writesEl.checked = false; renderCode(); });
+        writesEl.addEventListener("change", () => { if (writesEl.checked) nativeEl.checked = true; renderCode(); });
+        return;
+      }
     }
     box.querySelectorAll("input").forEach((el) => el.addEventListener("change", renderCode));
   }
@@ -380,6 +387,7 @@
     $("starBanner").classList.remove("show");
   });
 
+  $("dirInput").value = PROJECTS[project].defaultDir;
   renderText();
   renderOptions();
   renderCode();

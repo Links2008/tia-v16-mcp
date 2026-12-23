@@ -39,7 +39,8 @@ namespace SiemensMCPServer.Extensions
                 if (File.Exists(recipePath) && new FileInfo(recipePath).Length > 65536) throw new ArgumentException("Recipe catalog is too large.");
                 var recipes = new FeatureRecipes(module, File.Exists(recipePath) ? File.ReadAllText(recipePath, Encoding.UTF8) : null);
                 string? line; bool firstFrame = true;
-                while ((line = ExtensionWire.ReadLine(Console.In)) != null)
+                var lineReader = new ExtensionLineReader(Console.In);
+                while ((line = lineReader.ReadLine()) != null)
                 {
                     // .NET Framework's Process.StandardInput can emit a UTF-8 BOM
                     // when started from a UTF-8 console. Normalize only the first

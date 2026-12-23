@@ -22,7 +22,7 @@ internal sealed class OfflineTools
     [Description("Get the exact input schema for one offline analysis operation before calling it.")]
     public JsonElement Describe(string operation) => ExtensionWire.Json(OfflineOperations.Describe(operation));
 
-    [McpServerTool(Name = "siemens_offline_analyze", ReadOnly = true, OpenWorld = false)]
+    [McpServerTool(Name = "siemens_offline_analyze", ReadOnly = true, OpenWorld = false, UseStructuredContent = true)]
     [Description("分析或转换调用者提供的内容，生成 V16 LAD/HMI 候选或检查 SCL 源文件参数。先 catalog/describe。最多两个并发请求；无文件写入、原生导入或编译。")]
     public async Task<CallToolResult> Analyze(string operation,
         [Description("One JSON string encoding the object described by siemens_offline_describe.inputSchema. Serialize that object once; do not wrap it in another input/arguments envelope. Maximum 4 MiB of UTF-8 after MCP string decoding.")]

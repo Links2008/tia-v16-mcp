@@ -44,18 +44,40 @@ namespace SiemensMCPServer.Extensions
                 : states.Any(v => v == false) ? false : states.Any(v => v == null) ? (bool?)null : true;
             return new LadV16Condition { Id = id, Kind = kind, Value = value, Inputs = nodes.Select(n => n.Id).ToArray() };
         }
-        internal LadV16Condition Input(LadV16Network net, string uid, string pin)
+        internal LadV16Condition Input(LadV16Network net, string uid, string pin, bool negatedPin = false)
         {
-            string id = net.Id + ":in:" + uid + ":" + pin;
+            string id = net.Id + ":in:" + uid + ":" + pin + (negatedPin ? ":not" : "");
             return Node(id, () => {
                 if (!net.Ports.TryGetValue(uid + ":" + pin, out var wire)) return Unknown(id, "缺少能流端口: " + uid + ":" + pin);
-                var sources = wire.Elements().Where(e => e.Name == LadV16Document.Flg + "Powerrail" || e.Name == LadV16Document.Flg + "NameCon" && (string?)e.Attribute("Name") == "out").ToArray();
-                if (sources.Length != 1 || wire.Elements().Any(e => e.Name == LadV16Document.Flg + "IdentCon" || e.Name == LadV16Document.Flg + "OpenCon" || e.Name == LadV16Document.Flg + "Openbranch"))
+                var sources = wire.Elements().Where(e => e.Name == LadV16Document.Flg + "Powerrail" || e.Name == LadV16Document.Flg + "IdentCon" || e.Name == LadV16Document.Flg + "NameCon" && (string?)e.Attribute("Name") == "out").ToArray();
+                if (sources.Length != 1 || wire.Elements().Any(e => e.Name == LadV16Document.Flg + "OpenCon" || e.Name == LadV16Document.Flg + "Openbranch"))
                     return Unknown(id, "能流来源不唯一或端点未解析");
-                if (sources[0].Name == LadV16Document.Flg + "Powerrail") return new LadV16Condition { Id = id, Kind = "constant", Value = true };
+                if (sources[0].Name == LadV16Document.Flg + "Powerrail") return new LadV16Condition { Id = id, Kind = "constant", Value = !negatedPin };
+                if (sources[0].Name == LadV16Document.Flg + "IdentCon")
+                {
+                    // FBD 门电路输入端直接接 IdentCon 符号或 Bool 常量
+                    string aUid = LadV16Network.Uid(sources[0]);
+                    if (!net.Accesses.TryGetValue(aUid, out var access)) return Unknown(id, "FBD 输入引脚未找到对应操作数");
+                    return EvalAccess(net, id, access, negatedPin);
+                }
                 var source = Output(net, LadV16Network.Uid(sources[0]));
-                return Join(id, "all", new[] { source });
+                if (!negatedPin) return Join(id, "all", new[] { source });
+                return new LadV16Condition { Id = id, Kind = "not", Negated = true, Value = source.Value.HasValue ? !source.Value.Value : (bool?)null, Inputs = new[] { source.Id } };
             });
+        }
+        private LadV16Condition EvalAccess(LadV16Network net, string id, XElement? access, bool negated)
+        {
+            var symbol = LadV16Network.Symbol(access);
+            if (symbol != null)
+            {
+                Require(symbol, net.BlockId);
+                bool? actual = values.TryGetValue(symbol.Key(net.BlockId), out bool value) ? value : (bool?)null;
+                return new LadV16Condition { Id = id, Kind = "contact", Symbol = symbol, Actual = actual, Negated = negated,
+                    Value = actual.HasValue ? actual.Value != negated : (bool?)null, Reason = actual.HasValue ? "提供的布尔采样" : "缺少采样" };
+            }
+            var literal = LadV16Network.BooleanLiteral(access);
+            if (literal.HasValue) return new LadV16Condition { Id = id, Kind = "constant", Value = literal.Value != negated };
+            return Unknown(id, "仅求值明确布尔符号或 Bool 字面量");
         }
         private LadV16Condition Output(LadV16Network net, string uid)
         {
@@ -64,10 +86,24 @@ namespace SiemensMCPServer.Extensions
                 var part = net.Parts[uid]; string kind = LadV16Network.Kind(part);
                 if (!LadV16Network.Supported(part)) return Unknown(id, "未解释指令: " + kind);
                 if (kind == "Contact") return Join(id, "all", new[] { Input(net, uid, "in"), Operand(net, uid, part) });
-                if (kind == "O")
+                var negatedPins = new HashSet<string>(part.Elements(LadV16Document.Flg + "Negated").Select(e => (string?)e.Attribute("Name") ?? ""), StringComparer.Ordinal);
+                if (kind == "O" || kind == "A")
                 {
                     int count = int.Parse(part.Elements(LadV16Document.Flg + "TemplateValue").Single(e => (string?)e.Attribute("Name") == "Card").Value);
-                    return Join(id, "any", Enumerable.Range(1, count).Select(i => Input(net, uid, "in" + i)));
+                    var inputs = Enumerable.Range(1, count).Select(i => Input(net, uid, "in" + i, negatedPins.Contains("in" + i)));
+                    return Join(id, kind == "O" ? "any" : "all", inputs);
+                }
+                if (kind == "X")
+                {
+                    int count = int.Parse(part.Elements(LadV16Document.Flg + "TemplateValue").Single(e => (string?)e.Attribute("Name") == "Card").Value);
+                    var nodes = Enumerable.Range(1, count).Select(i => Input(net, uid, "in" + i, negatedPins.Contains("in" + i))).ToArray();
+                    bool? val = nodes.Any(n => !n.Value.HasValue) ? (bool?)null : (nodes.Count(n => n.Value == true) % 2 == 1);
+                    return new LadV16Condition { Id = id, Kind = "xor", Value = val, Inputs = nodes.Select(n => n.Id).ToArray() };
+                }
+                if (kind == "Not")
+                {
+                    var child = Input(net, uid, "in");
+                    return new LadV16Condition { Id = id, Kind = "not", Negated = true, Value = child.Value.HasValue ? !child.Value.Value : (bool?)null, Inputs = new[] { child.Id } };
                 }
                 return Unknown(id, "不推断线圈、调用或有状态指令的后续能流");
             });
@@ -96,6 +132,8 @@ namespace SiemensMCPServer.Extensions
             {
                 if (node.Value == required) return null;
                 if (--budget < 0 || depth > 32 || !visited.Add(node.Id + ":" + required)) return new { reference = node.Id, required, truncated = true };
+                if (node.Kind == "not" && node.Inputs.Length == 1)
+                    return new { kind = "not", value = node.Value, children = new[] { Walk(Nodes[node.Inputs[0]], !required, depth + 1) }.Where(x => x != null).ToArray() };
                 if (node.Kind == "all" || node.Kind == "any") return new {
                     kind = required ? node.Kind : node.Kind == "all" ? "any" : "all", value = node.Value,
                     children = node.Inputs.Select(id => Walk(Nodes[id], required, depth + 1)).Where(x => x != null).ToArray() };

@@ -84,7 +84,7 @@ namespace SiemensMCPServer.Mcp
         [Description("Reload a staged trusted extension by module name; empty module reloads all. Queues on the native STA and drains active analysis generation leases before an atomic verified switch; new worker calls wait at that barrier. Successful reload invalidates ALL outstanding previews; failed reload keeps existing workers/previews. Preserves TIA attachment and unsaved engineering changes. Does not save or change the project. External versions are selected by active.json under the configured extension root.")]
         public Task<CallToolResult> ReloadExtensions(string module, IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.ReloadExtensions(module, token));
 
-        [McpServerTool(Name = "tia_read_extension", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
+        [McpServerTool(Name = "tia_read_extension", ReadOnly = true, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
         [Description("Run advertised inspections/validation with argumentsJson from tia_list_extensions. Comfort local operations validate native text-list XML encoding/BOM, reviewed entry/translation deltas, preservation, TextList screen bindings and retained workflow receipts; preflight uses original bytes. inspect_references follows exact LinkList names. Local operations need no TIA attachment. Project operations browse libraries/languages or export/read/search project-text XLSX. PLC reads require explicit plcId/path and Offline state. Workers receive snapshots only; no native import, compile or save from local validation.")]
         public Task<CallToolResult> ReadExtension(string module, string operation, string argumentsJson, IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.ReadExtension(module, operation, argumentsJson, token));
 
@@ -181,7 +181,7 @@ namespace SiemensMCPServer.Mcp
             => Result(progress, () => runtime.Invoke(s => s.PreviewClassicTextStructure(hmiId, listName, expectedFingerprint, changes), token));
 
         [McpServerTool(Name = "hmi_compile", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
-        [Description("Compile the selected HMI with Siemens Openness and return native diagnostics plus compileScope. Unified may use the nearest owning device item/device's compiler when its software has no service; that compiler covers its owning scope. Any included PLC must be Offline. Lookup/compile failures are not retried at a broader scope. Does not save or download. Requires --allow-writes.")]
+        [Description("Compile the selected HMI with Siemens Openness and return native diagnostics plus compileScope. WinCC compilation can mark the project modified. If saveRequiredBeforeDetach is true, review and explicitly save the authorized background copy with tia_save_project(expectedProjectPath=projectPath) before detaching. Unified may use the nearest owning device item/device's compiler when its software has no service; that compiler covers its owning scope. Any included PLC must be Offline. Lookup/compile failures are not retried at a broader scope. Does not save or download. Requires --allow-writes.")]
         public Task<CallToolResult> Compile(string hmiId, IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.Invoke(s => s.Compile(hmiId), token, writes: true));
 
         [McpServerTool(Name = "tia_save_project", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
@@ -323,11 +323,11 @@ namespace SiemensMCPServer.Mcp
             => Result(progress, () => runtime.Invoke(s => s.ApplyEngineeringPlan(planId, candidateSha256), token, writes: true));
 
         [McpServerTool(Name = "plc_compile", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
-        [Description("Compile the selected offline PLC software and return Siemens diagnostics. Requires --allow-writes and verified Offline state. Does not save, download, connect or change CPU mode.")]
+        [Description("Compile the selected offline PLC software and return Siemens diagnostics. Check saveRequiredBeforeDetach and explicitly save the authorized background copy if needed. Requires --allow-writes and verified Offline state. Does not save, download, connect or change CPU mode.")]
         public Task<CallToolResult> CompilePlc(string plcId, IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.Invoke(s => s.CompilePlc(plcId), token, writes: true));
 
-        [McpServerTool(Name = "tia_detach", ReadOnly = false, Destructive = false, OpenWorld = false)]
-        [Description("Detach this host's explicit TIA session and discard its previews. Drain its feature workers and release its execution slot when the root fits its discovery budget; otherwise report retained execution memory. The discovery connection stays usable. Never save/close/kill the user's project or TIA process. Uncertain operations must be inspected before detaching.")]
+        [McpServerTool(Name = "tia_detach", ReadOnly = false, Destructive = false, OpenWorld = false, UseStructuredContent = true, OutputSchemaType = typeof(ToolPayload))]
+        [Description("Detach this host's explicit TIA session and discard its previews. If a background copy is modified, inspect tia_get_status and save the approved copy with tia_save_project first. Drain its feature workers and release its execution slot when the root fits its discovery budget; otherwise report retained execution memory. The discovery connection stays usable. Never save/close/kill the user's project or TIA process. Uncertain operations must be inspected before detaching.")]
         public Task<CallToolResult> Detach(IProgress<ProgressNotificationValue> progress, CancellationToken token) => Result(progress, () => runtime.Detach(token));
 
         private static async Task<CallToolResult> Result(IProgress<ProgressNotificationValue> progress, Func<Task<object>> operation)
@@ -350,7 +350,7 @@ namespace SiemensMCPServer.Mcp
                 using var observation = RequestLane.Observe(observe);
                 using var heartbeat = ProgressHeartbeat.Requested.Value ? new ProgressHeartbeat(observe) : null;
                 object value = await operation().ConfigureAwait(false);
-                var payload = JsonSerializer.SerializeToElement(new { result = value }, JsonDefaults.Options);
+                var payload = JsonSerializer.SerializeToElement(new { result = value }, JsonDefaults.WireOptions);
                 return new CallToolResult { StructuredContent = payload, Content = new[] { new TextContentBlock { Text = payload.GetRawText() } } };
             }
             catch (OperationCanceledException) { throw; }

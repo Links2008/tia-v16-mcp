@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Text;
@@ -15,7 +16,10 @@ namespace SiemensMCPServer.Mcp
         private SoftwareReference FindEngineeringReference(string targetId)
         {
             CheckProject();
-            return SoftwareCatalog.Discover(project!).SingleOrDefault(s => s.Id == targetId)
+            var match = DiscoverSoftwareCached(false).SingleOrDefault(s => s.Id == targetId);
+            if (match != null) return match;
+            // 缓存未命中时自动刷新一次，确保前台新建 PLC/HMI 后立即可见。
+            return DiscoverSoftwareCached(true).SingleOrDefault(s => s.Id == targetId)
                 ?? throw new InvalidOperationException("Engineering target ID is not present in the attached project.");
         }
         private SoftwareReference FindPlcReference(string plcId)
@@ -37,7 +41,7 @@ namespace SiemensMCPServer.Mcp
         public object ListPlcs()
         {
             CheckProject();
-            return new { plcs = SoftwareCatalog.Discover(project!).Where(s => s.Family == "plc").Select(s => new {
+            return new { plcs = DiscoverSoftwareCached(true).Where(s => s.Family == "plc").Select(s => new {
                 plcId = s.Id, label = s.Label, name = s.Software.Name, family = s.Family, onlineState = OnlineStateOf(s),
                 scope = "Offline blocks, PLC data types, tag tables/groups and external sources; no download, forcing or runtime control."
             }).ToArray() };
@@ -73,7 +77,11 @@ namespace SiemensMCPServer.Mcp
             RequireWriteTarget(path, candidateName);
             string directory = Path.Combine(artifactRoot, "plc-candidates", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "payload.xml"), candidateXml, new UTF8Encoding(false));
-            return PreviewPlc("import", plcId, path, fingerprint, null, "", null, directory, overwrite);
+            // 已知单目标名时仅导出单个同名对象作为基线，避免对 500 块父容器执行 3 次全量导出。
+            Action<EngineeringPlan, string>? singleExport = !string.IsNullOrWhiteSpace(candidateName)
+                ? (plan, baselineDir) => ExportSinglePlcImportTarget(plan, baselineDir, after: false)
+                : null;
+            return PreviewEngineeringCore("import", plcId, path, fingerprint, null, "", null, directory, overwrite, singleExport, candidateName);
         }
         public object PreviewPlcSource(string plcId, string fingerprint, string name, string language, string code, bool allowBlockReplacement)
             => PreviewSourceCore(plcId,fingerprint,name,language,code,allowBlockReplacement,null);
@@ -82,18 +90,48 @@ namespace SiemensMCPServer.Mcp
             FindPlcReference(plcId);
             SafetyGuard.RequireNotSafetySource(code, "plc_preview_generate_source");
             RequireWriteTarget(placement?.TargetGroup ?? "", placement?.Name ?? name, explicitGroup: placement?.TargetGroup);
+            foreach (string declared in PlcSourceFiles.ExtractDeclaredNames(code))
+                RequireWriteTarget(placement?.TargetGroup ?? "", declared, explicitGroup: placement?.TargetGroup);
             var requested = new PlcSourceInput { Name = name, Language = language, Code = code, AllowBlockReplacement = allowBlockReplacement };
             requested.Validate();
-            var reply = features.Execute("plc", "prepare_source", new { arguments = new { name, language, code, allowBlockReplacement } });
-            var source = SiemensMCPServer.Extensions.ExtensionWire.Parse<PlcSourceInput>(reply.GetProperty("source"));
-            requested.RequireExactCandidate(source);
             string directory = Path.Combine(artifactRoot, "plc-source-candidates", Guid.NewGuid().ToString("N"));
-            PlcSourceFiles.Write(directory, source);
+            PlcSourceFiles.Write(directory, requested);
             CheckProject();
             using (portal!.ExclusiveAccess("Preview offline PLC source"))
                 return engineeringWorkflow!.Preview("source", plcId, "", fingerprint, sourceDirectory: directory,
-                    overwrite: true, exportBefore: placement == null ? (plan, path) => ExportSourceBaseline(plan, path, false) : null,
+                    overwrite: true,
+                    exportBefore: placement != null
+                        ? (plan, baselineDir) => ExportPlacedTargetBaseline(plan, baselineDir)
+                        : (plan, baselineDir) => ExportSourceBaseline(plan, baselineDir, false),
                     placement: placement);
+        }
+        private static void GuardExistingDeclaredSafetyTargets(PlcSoftware software, string[] declaredNames, string action)
+        {
+            if (declaredNames.Length == 0) return;
+            var targets = new HashSet<string>(declaredNames, StringComparer.OrdinalIgnoreCase);
+            int count = 0;
+            void ScanBlocks(Siemens.Engineering.SW.Blocks.PlcBlockGroup group, int depth)
+            {
+                if (depth > 64) return;
+                foreach (var b in group.Blocks)
+                {
+                    if (++count > 20000) return;
+                    if (targets.Contains(b.Name)) SafetyGuard.RequireNotSafety(b, action + ":existing-block");
+                }
+                foreach (var g in group.Groups) ScanBlocks(g, depth + 1);
+            }
+            void ScanTypes(Siemens.Engineering.SW.Types.PlcTypeGroup group, int depth)
+            {
+                if (depth > 64) return;
+                foreach (var t in group.Types)
+                {
+                    if (++count > 20000) return;
+                    if (targets.Contains(t.Name)) SafetyGuard.RequireNotSafety(t, action + ":existing-type");
+                }
+                foreach (var g in group.Groups) ScanTypes(g, depth + 1);
+            }
+            ScanBlocks(software.BlockGroup, 0);
+            ScanTypes(software.TypeGroup, 0);
         }
         private object ValidatePlcSource(EngineeringPlan plan, string directory)
         {
@@ -101,11 +139,15 @@ namespace SiemensMCPServer.Mcp
             if (plan.Before.Path != "") throw new ArgumentException("Source generation requires the PLC root fingerprint.");
             var source = PlcSourceFiles.Read(directory);
             SafetyGuard.RequireNotSafetySource(source.Code, "plc_generate_source");
+            string[] declaredNames = PlcSourceFiles.ExtractDeclaredNames(source.Code);
             RequireWriteTarget(plan.Placement?.TargetGroup ?? "", plan.Placement?.Name ?? source.Name, explicitGroup: plan.Placement?.TargetGroup);
+            foreach (string declared in declaredNames)
+                RequireWriteTarget(plan.Placement?.TargetGroup ?? "", declared, explicitGroup: plan.Placement?.TargetGroup);
             var software = (PlcSoftware)reference.Software;
+            GuardExistingDeclaredSafetyTargets(software, declaredNames, "plc_generate_source");
             if (plan.Placement != null) return ValidatePlacement(plan,software,source);
             if (software.ExternalSourceGroup.ExternalSources.Find(source.Name) != null) throw new InvalidOperationException("An external source with this name already exists; choose a new name.");
-            return new { source.Name, source.Language, source.Code, source.AllowBlockReplacement, nativeScope = "Generate declared blocks/types in the PLC's default groups; retain the new external source. Compile the PLC separately." };
+            return new { source.Name, source.Language, source.Code, source.AllowBlockReplacement, declaredObjects = declaredNames, nativeScope = "Generate declared blocks/types in the PLC's default groups; retain the new external source. Compile the PLC separately." };
         }
         private object GeneratePlcSource(EngineeringPlan plan)
         {
