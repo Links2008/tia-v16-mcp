@@ -17,6 +17,87 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def invoke(self, operation, payload):
         return self.success(self.analyze(json.dumps(payload, ensure_ascii=False), operation))
 
+    def test_cpu_catalog_matches_published_observations(self):
+        path = Path(__file__).resolve().parents[1] / "docs/v16/cpu-matrix.json"
+        evidence = json.loads(path.read_text("utf-8"))["items"]
+        catalog = self.invoke("cpu_catalog_v16", {})
+        self.assertEqual(91, catalog["count"])
+        rows = {row["orderNumber"]: row for row in catalog["items"]}
+        self.assertEqual(len(rows), len(evidence))
+        codes = set()
+        for row in evidence:
+            actual = rows.pop(row["orderNumber"])
+            for field in ("model", "engineering", "simulation", "firmwareOptions"):
+                self.assertEqual(row[field], actual[field])
+            key = "OrderNumber:" + row["orderNumber"] + "/" + row["firmware"]
+            self.assertEqual(key, actual["selectedTypeIdentifier"])
+            if row["engineering"] != "passed":
+                self.assertIn(row["engineering"], ("failsafe", "redundant"))
+                self.assertEqual("not_run", row["simulation"])
+                self.assertNotIn("observation", row)
+                continue
+            self.assertEqual(row["markerBytes"], actual["markerBytes"])
+            self.assertEqual(0, row["errors"])
+            self.assertEqual(row["markerBytes"], row["probes"]["firstByteRejected"])
+            self.assertEqual(row["markerBytes"] - 1, row["probes"]["lastByteAccepted"])
+            probes = row["probes"]
+            bad = f"%M{probes['firstByteRejected']}.0"
+            code = f"a : LInt; b : WString; c : WChar; x := %M{probes['lastByteAccepted']}.0; y := {bad};"
+            checked = self.invoke("check_cpu_compatibility_v16", {"typeIdentifier": key, "code": code})
+            expected = {"unsupported_data_type:" + name.upper() for name in ("LInt", "WString", "WChar") if not probes[name]}
+            expected.add("marker_out_of_range:" + bad)
+            self.assertEqual(expected, set(checked["issues"]), key)
+            if row["simulation"] == "firmware_ineligible":
+                self.assertEqual("S7-1200", actual["family"])
+                self.assertIn(row["firmware"], ("V2.2", "V3.0"))
+                self.assertNotIn("observation", row)
+                continue
+            self.assertEqual("passed", row["simulation"])
+            self.assertEqual(row["simulationProfile"], actual["simulationProfile"])
+            self.assertEqual(row["simulationProfile"], checked["cpu"]["simulationProfile"])
+            obs = row["observation"]
+            self.assertTrue(obs["benchPass"])
+            self.assertEqual(0, obs["downloadErrors"])
+            self.assertEqual(2, len(set(obs["benchTicks"])))
+            self.assertNotIn(obs["benchCode"], codes)
+            codes.add(obs["benchCode"])
+        self.assertFalse(rows)
+        self.assertEqual(39, len(codes))
+
+    def test_cpu_identification_and_target_checks(self):
+        small = "OrderNumber:6ES7 211-1AE40-0XB0/V4.4"
+        large = "OrderNumber:6ES7 511-1AK02-0AB0/V2.8"
+        rows = self.invoke("cpu_catalog_v16", {"family": "S7-1200", "query": "1211C"})["items"]
+        self.assertIn(small, [row["selectedTypeIdentifier"] for row in rows])
+        hardware = {"items": [{"classification": "CPU", "typeIdentifier": small}]}
+        review = self.invoke("check_cpu_compatibility_v16", {"hardware": hardware, "code": "x : LINT;"})
+        self.assertEqual("blocked", review["verdict"])
+        self.assertIn("unsupported_data_type:LINT", review["issues"])
+        code = 'FUNCTION "Example" : Void\nVAR_TEMP\n x : LInt;\nEND_VAR\nBEGIN\n #x := 1;\nEND_FUNCTION'
+        for payload in ({"code": code}, {"files": [{"name": "Example.scl", "language": "SCL", "code": code}]}):
+            self.error(self.analyze(json.dumps(dict(payload, targetCpu=small)), "lint_scl_v16"), "unsupported_data_type:LINT")
+            result = self.invoke("lint_scl_v16", dict(payload, targetCpu=large))
+            self.assertEqual("requires_native_compile", result["cpuReview"]["verdict"])
+        digest = hashlib.sha256(LAD.encode()).hexdigest()
+        symbols = [{"accessUid": "21", "expectedComponents": ["Start"], "components": ["Enable"]}]
+        base = {"xml": LAD, "expectedSha256": digest, "networks": [{"networkId": "A", "symbols": symbols}]}
+        for operation, args in [
+            ("edit_lad_v16", base),
+            ("build_lad_v16", dict(base, name="FC_Test", number=33)),
+            ("build_tag_table_v16", {"tableName": "Bench", "tags": [{"name": "Test", "address": "%M0.0", "dataType": "Bool"}]}),
+            ("expand_plc_template_v16", {"pattern": "permissive_monitor", "conditions": ["Ready", "Valid"]}),
+            ("compile_lad_dsl_v16", {"blockType": "FC", "name": "Sample", "number": 22,
+                "interface": {"input": [{"name": "Start", "dataType": "Bool"}], "output": [{"name": "Result", "dataType": "Bool"}]},
+                "networks": [{"condition": {"op": "contact", "symbol": "#Start"}, "actions": [{"op": "coil", "symbol": "#Result"}]}]})
+        ]:
+            with self.subTest(operation=operation):
+                description = json.loads(self.call("siemens_offline_describe", operation=operation)["content"][0]["text"])
+                self.assertIn("targetCpu", description["inputSchema"]["properties"])
+                result = self.invoke(operation, dict(args, targetCpu=small))
+                self.assertEqual(small, result["cpuReview"]["cpu"]["typeIdentifier"])
+                self.assertFalse(result["cpuReview"]["nativeCompileVerified"])
+                self.error(self.analyze(json.dumps(dict(args, targetCpu="S7-1200")), operation), "unknown_cpu_or_firmware")
+
     def test_second_batch_templates_over_stdio(self):
         files = sorted((Path(__file__).parent / "fixtures/v16/lad").glob("*.xml"))
         self.assertEqual(18, len(files))
@@ -94,13 +175,13 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])
-        self.assertEqual(46, len(catalog["operations"]))
+        self.assertEqual(48, len(catalog["operations"]))
         sample = (Path(__file__).parent / "fixtures/v16/Logic_LAD.xml").read_text(encoding="utf-8-sig")
         refs = self.invoke("static_cross_references_v16", {"resources":[{"deviceId":"cpu","path":"Logic_LAD","xml":sample}]})
         self.assertTrue(refs["staticAnalysisOnly"])
         self.assertEqual({"EnableTest":"read", "SampleValid":"read", "Accepted":"write"},
                          {r["symbol"]:r["access"] for r in refs["page"]["items"] if r["language"]=="LAD"})
-        for operation in ("read_io_workbook_v16", "compare_lad_networks_v16", "replay_lad_trace_v16", "verify_plcsim_cases_v16", "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16", "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16"):
+        for operation in ("cpu_catalog_v16", "check_cpu_compatibility_v16", "read_io_workbook_v16", "compare_lad_networks_v16", "replay_lad_trace_v16", "verify_plcsim_cases_v16", "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16", "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16"):
             response = self.call("siemens_offline_describe", operation=operation)
             self.assertFalse(response.get("isError"), response)
 

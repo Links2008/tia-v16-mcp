@@ -1,0 +1,14 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_TEMP
+      accept : Bool;
+      reject : Bool;
+   END_VAR
+BEGIN
+    "CheckNetwork"(EnableTest := TRUE, SampleValid := TRUE, Accepted => #accept);
+    "CheckNetwork"(EnableTest := TRUE, SampleValid := FALSE, Accepted => #reject);
+    "BenchPass" := #accept AND NOT #reject;
+    "BenchCode" := 7101;
+    "BenchTick" := ("BenchTick" + 1) MOD 20000;
+END_ORGANIZATION_BLOCK

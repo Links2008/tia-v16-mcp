@@ -11,9 +11,28 @@
 
 Use an MCP client to inspect Siemens S7-1200 and S7-1500 logic, reconcile electrical I/O lists with WinCC tags, and verify changes on an isolated TIA Portal project copy. This project targets **TIA Portal V16 on Windows x64**.
 
-> [v1.1.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.1.0) ships **46 offline operations**, including Excel ingestion, LAD network comparison, trace replay and simulation result checks. Agents should discover the installed catalog first.
+> [v1.2.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.0) ships **48 offline operations**. Identify the CPU by order number and firmware, then check the proposed program against known limits. [Per-CPU results](docs/v16/validation-1.2.0.md) · [JSON for agents](docs/v16/cpu-matrix.json)
 
 [Choose a task](#choose-a-task) · [Agent guide](#agent-guide) · [Install](#install) · [Validation](#validation) · [Chinese manual](docs/v16/使用说明.md)
+
+## PLC models and firmware
+
+| Local V16 test scope | Station compile and reopen | PLCSIM RUN and readback |
+| --- | ---: | ---: |
+| S7-1200, 1211C, 1212C, 1214C, 1215C and 1217C | 34 order numbers | 13 on V4.4 |
+| S7-1500, 1511 through 1518, including selected C, T, pro and MFP variants | 26 order numbers | 26 on V1.8 or V2.8 |
+
+The local catalog yielded **91 order numbers**. Each had a new project with its highest available firmware. The table includes the 60 that compiled. The 21 older S7-1200 CPUs on V2.2 or V3.0 fall below the V16 simulator range. Openness refused 28 failsafe stations. Three R/H stations lacked the required redundancy configuration. The 39 simulation runs checked the program ID, positive and negative LAD cases, and a changing SCL scan counter. Other firmware combinations, motion, safety and physical PLCs remain unverified. [Models, warnings and captured results](docs/v16/validation-1.2.0.md)
+
+### How agents should select a CPU
+
+1. In native mode, read `cpu.typeIdentifier` for the selected PLC in `plc_list_targets`. Alternatively pass the `tia_read_device_hardware` result as `hardware` to `check_cpu_compatibility_v16`. Select a specific target when multiple CPUs are present.
+2. Offline, search `cpu_catalog_v16` by `family` or `query`. Confirm the order number and firmware before passing `typeIdentifier` and `code` or `xml` to `check_cpu_compatibility_v16`. A `catalog_only` firmware has no bench result of its own.
+3. Supply `targetCpu` to `build_lad_v16`, `edit_lad_v16`, `compile_lad_dsl_v16`, `expand_plc_template_v16`, `build_tag_table_v16` and `lint_scl_v16`. Omitting it skips offline CPU checks. If blocked, review `issues` or the generation error. A `requires_native_compile` verdict still needs a project copy with matching hardware and firmware.
+
+**Read `cpu.simulationProfile` before starting PLCSIM.** The 1513pro-2 PN and 1516pro-2 PN passed using the `ET 200SP` startup option on this V16 installation. Keep the original project CPU. Pass `simulationProfile` to `check_cpu_compatibility_v16` to check the selection. A missing or null profile has no verified startup option.
+
+For example, `%MW4095` spans two bytes. It crosses the 4096-byte M area on a 1211C V4.4. It fits the 8192-byte M area on a 1214C V4.4, where overlap with other tags still needs checking.
 
 ## Choose a task
 
@@ -42,12 +61,12 @@ List the tools in this session. Respect the selected mode and permissions. Treat
 2. Call `siemens_offline_describe` for its `inputSchema`. The client reads authorized files and supplies their contents. The offline server cannot open a project by path.
 3. Call `siemens_offline_analyze`. Serialize the schema-matching object **once** into the `input` string. Keep a `sessionId` in the same server session.
 
-These are complete arguments for `siemens_offline_analyze`. Expect candidate tag table `xml` and `nativeCompileVerified: false` for a single Boolean input.
+These `siemens_offline_analyze` arguments target a 1211C V4.4. Substitute the exact identifier of your CPU. Expect candidate tag table `xml`, `cpuReview.verdict = requires_native_compile` and `nativeCompileVerified = false`.
 
 ```json
 {
   "operation": "build_tag_table_v16",
-  "input": "{\"tableName\":\"Bench\",\"tags\":[{\"name\":\"StartPB\",\"address\":\"%I0.0\",\"dataType\":\"Bool\",\"externalWritable\":false}]}"
+  "input": "{\"targetCpu\":\"OrderNumber:6ES7 211-1AE40-0XB0/V4.4\",\"tableName\":\"Bench\",\"tags\":[{\"name\":\"StartPB\",\"address\":\"%I0.0\",\"dataType\":\"Bool\",\"externalWritable\":false}]}"
 }
 ```
 
@@ -65,18 +84,18 @@ Each offline call accepts up to 4 MiB of decoded input and returns up to 1 MiB. 
 
 Requires Windows x64 and .NET Framework 4.8. Native mode also requires local TIA Portal V16, Openness, group membership and the project's optional components. Keep one `tia-v16` registration per client.
 
-**Install the published v1.1.0 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
+**Install the published v1.2.0 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.1.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.1.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.2.0 -Client codex-plugin -Mode offline
 ```
 
 For native mode, change `-Mode offline` to `-Mode native` on the last line. Append `-AllowWrites` only for explicitly authorized edits on a project copy. Open a fresh client session and check the available tools.
 
 For other clients, replace `-Client codex-plugin` with `-Client cursor`, `-Client claude-code`, `-Client claude-desktop`, `-Client antigravity` or `-Client codex`. Choose either the plugin or traditional Codex registration.
 
-[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
+[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
 
 ## Build from source
 
@@ -91,8 +110,8 @@ Run `Install-Plugin.ps1` from the new directory. A source build may show the sam
 
 ## Validation
 
-- **Native V16 checks.** S7-1200 and WinCC Basic copies passed import, compile, save, reopen and archive retrieval. Seven symbolic tags including four array elements survived readback. The integrated example retained its four pre-existing screen appearance warnings.
-- **S7-PLCSIM V16.** The CPU 1511-1 PN compiled and loaded into the simulator with zero errors or warnings. All six outputs across three cases matched. Thirteen observations covered all four input combinations. [Validation record and captured inputs](docs/v16/validation-1.1.0.md)
+- **Native MCP in v1.2.0** identified a 1211C V4.4 and a 1511-1 PN V2.8, previewed and generated source, compiled, saved, reopened and read back both isolated projects. The 1211C rejected `LINT` and accepted `INT`. The 1511 accepted `LINT`.
+- **Earlier checks** covered WinCC Basic symbolic tags, array elements and three simulation cases on a 1511-1 PN. [v1.1.0 results and fixtures](docs/v16/validation-1.1.0.md)
 - **Field limits.** Project data, compilation and simulation alone cannot establish physical wiring, communications, interlock timing or machine safety.
 
 [Fixtures](scripts/fixtures/v16) · [Native checklist](docs/v16/原生验收清单.md) · [LAD template coverage](docs/v16/LAD支持范围.md) · [PLCSIM sample record](docs/v16/0.16.6验证记录.md)

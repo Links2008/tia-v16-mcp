@@ -8,7 +8,7 @@ namespace SiemensMCPServer.Extensions
     internal static class FeatureOperations
     {
         private static ExtensionOperation Op(string name, string description, string route, bool preview, object schema, string snapshotKind = "") => new ExtensionOperation {
-            Name = name, Description = description, Route = route, Preview = preview, InputSchema = ExtensionWire.Json(schema), SnapshotKind = snapshotKind
+            Name = name, Description = description, Route = route, Preview = preview, InputSchema = LadV16Cpu.IsGenerator(name) ? LadV16Cpu.WithTarget(ExtensionWire.Json(schema)) : ExtensionWire.Json(schema), SnapshotKind = snapshotKind
         };
         public static ExtensionOperation[] Describe(string module)
         {
@@ -62,6 +62,8 @@ namespace SiemensMCPServer.Extensions
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
                     Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
                     Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、孤儿置位、S7-GRAPH 死步、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
+                    Op("cpu_catalog_v16", "按系列、型号或订货号检索 V16 CPU、固件和逐项验证结果。", "local", false, LadV16Cpu.CatalogSchema()),
+                    Op("check_cpu_compatibility_v16", "按完整 CPU 订货号与固件或硬件快照检查候选源代码、PLC XML 的已知限制。通过静态检查后仍需原生编译。", "local", false, LadV16Cpu.CheckSchema()),
                     Op("read_io_workbook_v16", "从 XLSX 内容提取点表，按工作表、表头行与列字母选择，保留原行号。", "local", false, LadV16Workbook.Schema()),
                     Op("compare_lad_networks_v16", "比较同名 V16 程序块的网络、接线及简单串联梯形图，返回可离线审阅的 HTML。", "local", false, LadV16NetworkReview.Schema()),
                     Op("replay_lad_trace_v16", "按毫秒时间轴复核提供的现场或仿真布尔 CSV，逐帧解释输出条件，不连接控制器。", "local", false, LadV16TraceReplay.Schema()),
@@ -96,6 +98,8 @@ namespace SiemensMCPServer.Extensions
             if (module == "project") return operation == "list_libraries" || operation == "browse_library"
                 ? LibraryInspectionOperations.Execute(operation, input) : ProjectTextOperations.Execute(operation, input);
             JsonElement args = input.TryGetProperty("arguments", out var nested) ? nested : input;
+            if (module == "plc" && operation == "cpu_catalog_v16") return LadV16Cpu.Catalog(args);
+            if (module == "plc" && operation == "check_cpu_compatibility_v16") return LadV16Cpu.Check(args);
             if (module == "plc" && operation == "static_cross_references_v16") return LadV16CrossReferences.Run(args);
             if (module == "plc" && operation == "xref_session_v16") return LadV16CrossReferenceSession.Run(args);
             if (module == "plc" && operation == "production_safety_audit_v16") return LadV16ProductionAudit.Run(args);
@@ -107,17 +111,19 @@ namespace SiemensMCPServer.Extensions
             if (module == "plc" && operation == "baseline_drift_audit_v16") return LadV16ProductionTools.RunBaselineDrift(args);
             if (module == "plc" && operation == "build_watch_table_v16") return LadV16WatchTable.Run(args);
             if (module == "plc" && operation == "hardware_network_audit_v16") return ExtensionWire.Json(LadV16HardwareAudit.Audit(args));
-            if (module == "plc" && operation == "lint_scl_v16") return LadV16SclLinter.Run(args);
-            if (module == "plc" && operation == "compile_lad_dsl_v16") return LadV16DslCompiler.Run(args);
-            if (module == "plc" && operation == "build_tag_table_v16") return LadV16TagTableBuilder.Run(args);
-            if (module == "plc" && operation == "expand_plc_template_v16") return LadV16Scaffolder.Run(args);
+            if (module == "plc" && operation == "lint_scl_v16") return LadV16Cpu.Generate(operation, args, LadV16SclLinter.Run);
+            if (module == "plc" && operation == "compile_lad_dsl_v16") return LadV16Cpu.Generate(operation, args, LadV16DslCompiler.Run);
+            if (module == "plc" && operation == "build_tag_table_v16") return LadV16Cpu.Generate(operation, args, LadV16TagTableBuilder.Run);
+            if (module == "plc" && operation == "expand_plc_template_v16") return LadV16Cpu.Generate(operation, args, LadV16Scaffolder.Run);
             if (module == "plc" && operation == "decompile_lad_to_scl_v16") return LadV16Decompiler.Run(args);
             if (module == "plc" && operation == "build_hmi_from_plc_v16") return LadV16HmiBridgeBuilder.Run(args);
             if (module == "plc" && operation == "generate_plc_docs_v16") return LadV16DocGenerator.Run(args);
             if (module == "plc" && operation == "plan_symbol_refactor_v16") return LadV16SymbolRefactor.Run(args);
             if (module == "plc" && LadV16AnalysisOperations.Supports(operation)) return LadV16AnalysisOperations.Run(operation, args);
             if (module == "comfort" && (operation == "inspect_template_v16" || operation == "build_screen_package_v16")) return ComfortV16Package.Run(operation, args);
-            if (module == "plc" && (operation == "inspect_lad_v16" || operation == "build_lad_v16" || operation == "edit_lad_v16")) return LadV16Operations.Run(operation, args);
+            if (module == "plc" && operation == "inspect_lad_v16") return LadV16Operations.Run(operation, args);
+            if (module == "plc" && (operation == "build_lad_v16" || operation == "edit_lad_v16"))
+                return LadV16Cpu.Generate(operation, args, clean => LadV16Operations.Run(operation, clean));
             if (module == "comfort")
             {
                 if (operation == "analyze_script_triggers") return SiemensMCPServer.Analysis.HmiScriptAnalysis.Execute(args);

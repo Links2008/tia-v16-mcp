@@ -274,6 +274,22 @@ namespace SiemensMCPServer.Extensions
         private static bool IsIdentStart(char c) => char.IsLetter(c) || c == '_';
         private static bool IsIdentPart(char c) => char.IsLetterOrDigit(c) || c == '_';
 
+        // Reuse the SCL lexer so comments, strings and quoted symbol names cannot become CPU diagnostics.
+        internal static IEnumerable<string> CpuTokens(string code)
+        {
+            var tokens = Tokenize(code, new List<Diagnostic>());
+            for (int i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i].Kind != "word") continue;
+                var prefix = i > 0 && tokens[i - 1].Kind == "sym" ? tokens[i - 1].Value : "";
+                if (prefix == "#" || prefix == ".") continue;
+                if (prefix != "%") { yield return tokens[i].Value; continue; }
+                var suffix = i + 2 < tokens.Count && tokens[i + 1].Value == "." && tokens[i + 2].Kind == "num"
+                    ? "." + tokens[i + 2].Value : "";
+                yield return "%" + tokens[i].Value + suffix;
+            }
+        }
+
         private static List<Token> Tokenize(string code, List<Diagnostic> diags)
         {
             var tokens = new List<Token>();

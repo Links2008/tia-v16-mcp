@@ -712,6 +712,9 @@ namespace SiemensMCPServer.Mcp
             foreach (var e in entries)
             {
                 SafetyGuard.RequireNotSafetySource(e.Code, "plc_batch_generate_sources");
+#if V16_COMBINED
+                SiemensMCPServer.Extensions.LadV16Cpu.RequireSource(reference.Owner.TypeIdentifier ?? "", e.Language, e.Code);
+#endif
                 string[] declared = PlcSourceFiles.ExtractDeclaredNames(e.Code);
                 if (declared.Length == 0)
                     throw new ArgumentException("No top-level PLC declaration found in source: " + e.Name);
@@ -1094,6 +1097,9 @@ namespace SiemensMCPServer.Mcp
 
                 string patchedCode = PlcSourceVelocity.ApplySourcePatches(originalCode, edits, out int replacements);
                 SafetyGuard.RequireNotSafetySource(patchedCode, "plc_patch_source");
+#if V16_COMBINED
+                SiemensMCPServer.Extensions.LadV16Cpu.RequireSource(reference.Owner.TypeIdentifier ?? "", language, patchedCode);
+#endif
                 var declarations = PlcSourceFiles.ExtractDeclaredNames(patchedCode);
                 if (declarations.Length != 1 || !string.Equals(declarations[0], blockName, StringComparison.Ordinal))
                     throw new ArgumentException("A source patch must keep the selected block name and may not introduce other declarations.");
@@ -1261,6 +1267,10 @@ namespace SiemensMCPServer.Mcp
 
                 if (tagSpecs.Count == 0 && constSpecs.Count == 0)
                     throw new ArgumentException("Supply at least one item in 'tags' or 'constants'.");
+#if V16_COMBINED
+                SiemensMCPServer.Extensions.LadV16Cpu.RequireTags(reference.Owner.TypeIdentifier ?? "",
+                    tagSpecs.Select(t => (t.DataType, t.Address)).Concat(constSpecs.Select(c => (c.DataType, ""))));
+#endif
 
                 var incoming = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string name in tagSpecs.Select(t => t.Name).Concat(constSpecs.Select(t => t.Name)))

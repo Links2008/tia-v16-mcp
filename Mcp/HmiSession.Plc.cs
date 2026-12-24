@@ -43,6 +43,9 @@ namespace SiemensMCPServer.Mcp
             CheckProject();
             return new { plcs = DiscoverSoftwareCached(true).Where(s => s.Family == "plc").Select(s => new {
                 plcId = s.Id, label = s.Label, name = s.Software.Name, family = s.Family, onlineState = OnlineStateOf(s),
+#if V16_COMBINED
+                cpu = SiemensMCPServer.Extensions.LadV16Cpu.Identify(s.Owner.TypeIdentifier ?? ""),
+#endif
                 scope = "Offline blocks, PLC data types, tag tables/groups and external sources; no download, forcing or runtime control."
             }).ToArray() };
         }
@@ -67,12 +70,15 @@ namespace SiemensMCPServer.Mcp
         }
         public object PreviewPlcXmlImport(string plcId, string path, string fingerprint, string candidateXml, bool overwrite)
         {
-            FindPlcReference(plcId);
+            var selectedPlc = FindPlcReference(plcId);
             if (candidateXml == null || candidateXml.Length > 16 * 1024 * 1024) throw new ArgumentException("Supply bounded native PLC XML.");
             var document = TransferFiles.Xml(candidateXml);
             if (document.Root?.Name != "Document" || !document.Root.Elements().Any(e => e.Name.LocalName.StartsWith("SW.", StringComparison.Ordinal)))
                 throw new ArgumentException("Expected native PLC SimaticML Document with SW.* resource content.");
             SafetyGuard.RequireNotSafetyXml(document, "plc_preview_import_xml");
+#if V16_COMBINED
+            SiemensMCPServer.Extensions.LadV16Cpu.RequireXml(selectedPlc.Owner.TypeIdentifier ?? "", document);
+#endif
             string? candidateName = document.Root.Elements().Select(e => e.Element("AttributeList")?.Element("Name")?.Value).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
             RequireWriteTarget(path, candidateName);
             string directory = Path.Combine(artifactRoot, "plc-candidates", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(directory);
@@ -87,8 +93,11 @@ namespace SiemensMCPServer.Mcp
             => PreviewSourceCore(plcId,fingerprint,name,language,code,allowBlockReplacement,null);
         private object PreviewSourceCore(string plcId, string fingerprint, string name, string language, string code, bool allowBlockReplacement, SourcePlacement? placement)
         {
-            FindPlcReference(plcId);
+            var selectedPlc = FindPlcReference(plcId);
             SafetyGuard.RequireNotSafetySource(code, "plc_preview_generate_source");
+#if V16_COMBINED
+            SiemensMCPServer.Extensions.LadV16Cpu.RequireSource(selectedPlc.Owner.TypeIdentifier ?? "", language, code);
+#endif
             RequireWriteTarget(placement?.TargetGroup ?? "", placement?.Name ?? name, explicitGroup: placement?.TargetGroup);
             foreach (string declared in PlcSourceFiles.ExtractDeclaredNames(code))
                 RequireWriteTarget(placement?.TargetGroup ?? "", declared, explicitGroup: placement?.TargetGroup);
@@ -139,6 +148,9 @@ namespace SiemensMCPServer.Mcp
             if (plan.Before.Path != "") throw new ArgumentException("Source generation requires the PLC root fingerprint.");
             var source = PlcSourceFiles.Read(directory);
             SafetyGuard.RequireNotSafetySource(source.Code, "plc_generate_source");
+#if V16_COMBINED
+            SiemensMCPServer.Extensions.LadV16Cpu.RequireSource(reference.Owner.TypeIdentifier ?? "", source.Language, source.Code);
+#endif
             string[] declaredNames = PlcSourceFiles.ExtractDeclaredNames(source.Code);
             RequireWriteTarget(plan.Placement?.TargetGroup ?? "", plan.Placement?.Name ?? source.Name, explicitGroup: plan.Placement?.TargetGroup);
             foreach (string declared in declaredNames)

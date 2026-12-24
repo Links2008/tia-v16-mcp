@@ -11,9 +11,28 @@
 
 让支持 MCP 的 AI 助手读懂西门子 S7-1200 / S7-1500 程序，核对电气点表与 WinCC 变量，并在隔离的博途 V16 工程副本上验证改动。仅面向 **TIA Portal V16 · Windows x64**。
 
-> [v1.1.0 发布包](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.1.0) 提供 **46 项离线操作**，包含 Excel 读取、LAD 网络对比、采样回放和仿真结果核对。AI 应先查询已安装版本的操作目录。
+> [v1.2.0 发布包](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.0) 提供 **48 项离线操作**。按订货号和固件识别 CPU，检查生成程序的型号限制。[逐型号实测结果](docs/v16/validation-1.2.0.md) · [供 AI 读取的 JSON](docs/v16/cpu-matrix.json)
 
 [选择任务](#选择任务) · [AI 调用指南](#ai-调用指南) · [安装](#安装) · [验证范围](#验证范围) · [中文手册](docs/v16/使用说明.md)
+
+## PLC 型号与固件
+
+| 本机 V16 测试范围 | 工程编译和重开 | PLCSIM 运行与回读 |
+| --- | ---: | ---: |
+| S7-1200，1211C、1212C、1214C、1215C、1217C | 34 个订货号 | 13 个 V4.4 |
+| S7-1500，1511 至 1518，含部分 C、T、pro、MFP | 26 个订货号 | 26 个 V1.8 或 V2.8 |
+
+本机目录识别了 **91 个订货号**，每个选最高可用固件建立独立工程。上表只列通过整站编译的 60 个。21 个旧款 1200 的 V2.2 / V3.0 低于本版仿真固件范围。另外 28 个安全型站受 Openness 编译限制，3 个 R/H 站缺少冗余网络组态，均未计为通过。39 次仿真核验了标准 LAD 与 SCL 样例的编号、正反逻辑和连续扫描。未覆盖其他固件组合、运动控制、安全逻辑或实体 PLC。[型号、警告和实测值](docs/v16/validation-1.2.0.md)
+
+### AI 如何选择 CPU
+
+1. 原生模式从 `plc_list_targets` 中选定的 PLC 读取 `cpu.typeIdentifier`。也可把 `tia_read_device_hardware` 返回值作为 `hardware` 传给 `check_cpu_compatibility_v16`。多个 CPU 必须按设备明确选择。
+2. 离线用 `cpu_catalog_v16` 按 `family` 或 `query` 查询。确认订货号和固件后，将完整 `typeIdentifier` 与 `code` 或 `xml` 交给 `check_cpu_compatibility_v16`。`catalog_only` 表示仅有目录记录，不能借用其他固件的实测结果。
+3. 给 `build_lad_v16`、`edit_lad_v16`、`compile_lad_dsl_v16`、`expand_plc_template_v16`、`build_tag_table_v16`、`lint_scl_v16` 传 `targetCpu`。省略此参数会跳过离线型号检查。遇到 `blocked` 或生成失败时先核对 `issues` 与输入。`requires_native_compile` 表示仍需在同型号、同固件的工程副本上编译。
+
+**选择仿真器时读取 `cpu.simulationProfile`。** 1513pro-2 PN 和 1516pro-2 PN 在本机 V16 使用 `ET 200SP` 启动选项通过测试，工程中的 CPU 型号保持不变。给 `check_cpu_compatibility_v16` 传入 `simulationProfile` 可检查所选档位与实测结果是否一致。缺少该字段或值为空时，没有已验证的启动选项。
+
+例如，1211C V4.4 的 M 区有 4096 字节。`%MW4095` 跨越最后一个字节，会被拦截。1214C V4.4 有 8192 字节，同一地址在范围内，还要检查与其他变量的重叠。
 
 ## 选择任务
 
@@ -42,12 +61,12 @@
 2. 调用 `siemens_offline_describe` 获取该操作的 `inputSchema`。客户端读取用户授权的文件，将内容放入参数。离线服务不按路径读取工程。
 3. 调用 `siemens_offline_analyze`。将符合 schema 的对象序列化**一次**，作为字符串传给 `input`。同一个 `sessionId` 必须留在同一服务会话内。
 
-下面是可直接传给 `siemens_offline_analyze` 的完整参数。它生成一个布尔输入的候选变量表。预期返回 `xml` 和 `nativeCompileVerified: false`。
+以下 `siemens_offline_analyze` 参数会按 1211C V4.4 的限制生成候选变量表。实际使用时请替换为目标 CPU 的完整标识。预期返回 `xml`、`cpuReview.verdict = requires_native_compile` 和 `nativeCompileVerified = false`。
 
 ```json
 {
   "operation": "build_tag_table_v16",
-  "input": "{\"tableName\":\"Bench\",\"tags\":[{\"name\":\"StartPB\",\"address\":\"%I0.0\",\"dataType\":\"Bool\",\"externalWritable\":false}]}"
+  "input": "{\"targetCpu\":\"OrderNumber:6ES7 211-1AE40-0XB0/V4.4\",\"tableName\":\"Bench\",\"tags\":[{\"name\":\"StartPB\",\"address\":\"%I0.0\",\"dataType\":\"Bool\",\"externalWritable\":false}]}"
 }
 ```
 
@@ -65,18 +84,18 @@
 
 需要 Windows x64 和 .NET Framework 4.8。原生模式另需本机 TIA Portal V16、Openness、相应用户组权限及工程所用选件。每个客户端只保留一套 `tia-v16` 注册。
 
-**安装已发布的 v1.1.0**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
+**安装已发布的 v1.2.0**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.1.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.1.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.2.0 -Client codex-plugin -Mode offline
 ```
 
 需要原生模式时，将最后一行的 `-Mode offline` 改为 `-Mode native`。仅在用户明确需要修改工程副本时追加 `-AllowWrites`。安装后新建会话，按上面的模式检查工具目录。
 
 其他客户端可将 `-Client codex-plugin` 换为 `-Client cursor`、`-Client claude-code`、`-Client claude-desktop`、`-Client antigravity` 或 `-Client codex`。传统 Codex 注册与插件安装二选一。
 
-[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
+[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
 
 ## 从源码构建
 
@@ -91,8 +110,8 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 
 ## 验证范围
 
-- **博途 V16 实测。** S7-1200 与 WinCC Basic 工程副本已完成导入、编译、保存、重开和独立解档。集成工程回读 7 个符号变量，包含 4 个数组元素。原有 4 条画面外观警告保持不变。
-- **S7-PLCSIM V16 实测。** CPU 1511-1 PN 的编译和仿真下载均为零错误、零警告。3 个用例的 6 项输出全部符合预期，13 帧采样覆盖 4 种输入组合。[验收记录与实测输入](docs/v16/validation-1.1.0.md)
+- **v1.2.0 原生 MCP** 在 1211C V4.4 和 1511-1 PN V2.8 工程副本中完成目标识别、源代码预览、写入、编译、保存、重开与回读。1211C 拒绝 `LINT`，换成 `INT` 后通过，1511 接受 `LINT`。
+- **历次验证** 包括 WinCC Basic 符号变量、数组元素和 1511-1 PN 的 3 组仿真用例。[v1.1.0 记录与输入](docs/v16/validation-1.1.0.md)
 - **现场边界。** 工程文件、编译和仿真结果都不能单独证明实际接线、通信、联锁时序或机器安全。
 
 [样例](scripts/fixtures/v16) · [原生验收清单](docs/v16/原生验收清单.md) · [梯形图模板范围](docs/v16/LAD支持范围.md) · [PLCSIM 样例记录](docs/v16/0.16.6验证记录.md)

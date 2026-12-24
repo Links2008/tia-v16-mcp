@@ -100,6 +100,10 @@ namespace SiemensMCPServer.Mcp
                         item.Name, item.TypeIdentifier, depth,
                         positionNumber = item.PositionNumber,
                         classification = item.Classification.ToString(),
+#if V16_COMBINED
+                        cpu = item.Classification.ToString() == "CPU"
+                            ? SiemensMCPServer.Extensions.LadV16Cpu.Identify(item.TypeIdentifier ?? "", TryAttr(item, "TypeName") ?? "") : null,
+#endif
                         hwIdentifiers = hwIds,
                         addresses = item.Addresses.Select(a => new { io = a.IoType.ToString(), start = a.StartAddress, length = a.Length }).ToArray(),
                         interfaces = network?.Nodes.Select(n => new {
