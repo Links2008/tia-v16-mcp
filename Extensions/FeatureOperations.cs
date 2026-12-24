@@ -62,6 +62,10 @@ namespace SiemensMCPServer.Extensions
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
                     Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
                     Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、孤儿置位、S7-GRAPH 死步、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
+                    Op("read_io_workbook_v16", "从 XLSX 内容提取点表，按工作表、表头行与列字母选择，保留原行号。", "local", false, LadV16Workbook.Schema()),
+                    Op("compare_lad_networks_v16", "比较同名 V16 程序块的网络、接线及简单串联梯形图，返回可离线审阅的 HTML。", "local", false, LadV16NetworkReview.Schema()),
+                    Op("replay_lad_trace_v16", "按毫秒时间轴复核提供的现场或仿真布尔 CSV，逐帧解释输出条件，不连接控制器。", "local", false, LadV16TraceReplay.Schema()),
+                    Op("verify_plcsim_cases_v16", "按用例序号核对预期值与导出的 PLCSIM 结果，区分缺测、偏差和通过。", "local", false, LadV16CaseReview.Schema()),
                     Op("io_table_audit_v16", "电气 I/O 点表 CSV 与博途 PLC 变量表、程序引用及 HMI 绑定三方一致性核验（纯内存只读）。", "local", false, LadV16ProductionTools.IoSchema()),
                     Op("baseline_drift_audit_v16", "现场导出程序与受控基线防篡改语义风险比对：检出安全块变更、常闭互锁删减、新增绝对地址写入与时间/常量设定值篡改。", "local", false, LadV16ProductionTools.DriftSchema()),
                     Op("build_watch_table_v16", "按监控变量与分段注释清单生成标准 V16 SimaticML 调试监控表（PlcWatchTable）候选 XML（纯内存只读，严禁生成强制表）。", "local", false, LadV16WatchTable.Schema()),
@@ -95,6 +99,10 @@ namespace SiemensMCPServer.Extensions
             if (module == "plc" && operation == "static_cross_references_v16") return LadV16CrossReferences.Run(args);
             if (module == "plc" && operation == "xref_session_v16") return LadV16CrossReferenceSession.Run(args);
             if (module == "plc" && operation == "production_safety_audit_v16") return LadV16ProductionAudit.Run(args);
+            if (module == "plc" && operation == "read_io_workbook_v16") return LadV16Workbook.Run(args);
+            if (module == "plc" && operation == "compare_lad_networks_v16") return LadV16NetworkReview.Run(args);
+            if (module == "plc" && operation == "replay_lad_trace_v16") return LadV16TraceReplay.Run(args);
+            if (module == "plc" && operation == "verify_plcsim_cases_v16") return LadV16CaseReview.Run(args);
             if (module == "plc" && operation == "io_table_audit_v16") return LadV16ProductionTools.RunIoAudit(args);
             if (module == "plc" && operation == "baseline_drift_audit_v16") return LadV16ProductionTools.RunBaselineDrift(args);
             if (module == "plc" && operation == "build_watch_table_v16") return LadV16WatchTable.Run(args);

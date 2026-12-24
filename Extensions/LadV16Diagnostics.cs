@@ -148,7 +148,12 @@ namespace SiemensMCPServer.Extensions
         {
             if (input.Target == null || input.Snapshot == null || input.Snapshot.Length > 256) throw new ArgumentException("需要明确目标和至多 256 个布尔采样。");
             input.Target.Validate(); var document = new LadV16Document(input.Xml); document.RequireHash(input.ExpectedSha256);
-            var graph = document.AnalysisGraph(); var values = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            return Evaluate(input, document.AnalysisGraph());
+        }
+
+        internal static object Evaluate(LadV16DiagnosticInput input, LadV16Graph graph)
+        {
+            var values = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var sample in input.Snapshot)
             {
                 if (sample == null) throw new ArgumentException("采样不能为 null。"); sample.Validate();

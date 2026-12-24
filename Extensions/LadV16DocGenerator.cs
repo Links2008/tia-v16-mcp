@@ -226,9 +226,27 @@ namespace SiemensMCPServer.Extensions
                 md.AppendLine();
             }
 
+            var sites = parsedList.SelectMany(r => r.PlcRows)
+                .Where(r => r.Access != "declaration" && r.Access != "call" && r.Symbol.Length > 0)
+                .OrderBy(r => r.PlcId).ThenBy(r => r.Symbol).ThenBy(r => r.Path).ThenBy(r => r.Network).ToList();
+            md.AppendLine("## 7. 维护交接与信号索引");
+            md.AppendLine();
+            md.AppendLine("仅列出已提供导出的静态引用。无引用记录不能排除外部或间接写入。");
+            if (!blocks.Any(b => b.Kind == "FC" || b.Kind == "FB" || b.Kind == "OB")) md.AppendLine("- 未提供可识别的程序块，程序引用未检查。");
+            if (hmiInputs.Count == 0) md.AppendLine("- 未提供画面或 HMI 变量，屏端绑定未检查。");
+            md.AppendLine();
+            md.AppendLine("| PLC | 符号 | 访问 | 块 | 网络 | UID | 来源 |");
+            md.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
+            foreach (var r in sites.Take(maxRows))
+                md.AppendLine($"| {MdCell(r.PlcId)} | {MdCell(r.Symbol)} | {MdCell(r.Access)} | {MdCell(r.Block)} | {MdCell(r.Network)} | {MdCell(r.Uid)} | {MdCell(r.Path)} |");
+            md.AppendLine();
+            md.AppendLine("### 文件版本清单");
+            foreach (var r in parsedList.OrderBy(r => r.DeviceId).ThenBy(r => r.Path).Take(maxRows))
+                md.AppendLine($"- {MdCell(r.DeviceId)} / {MdCell(r.Path)} · SHA-256 `{MdCell(r.Sha256)}`");
+            md.AppendLine();
             foreach (var resource in parsedList)
                 foreach (var gap in resource.Limitations) gaps.Add(gap);
-            bool truncated = blocks.Count > maxRows || ioTags.Count > maxRows || dbFields.Count > maxRows || hmiRows.Count > maxRows ||
+            bool truncated = sites.Count > maxRows || parsedList.Count > maxRows || blocks.Count > maxRows || ioTags.Count > maxRows || dbFields.Count > maxRows || hmiRows.Count > maxRows ||
                 (input.IncludeMermaid && callEdges.Count > 120);
             if (truncated) md.AppendLine("> 部分表格或调用图已截断，汇总数字包含所有已解析条目。");
             if (gaps.Count > 0)
@@ -247,6 +265,7 @@ namespace SiemensMCPServer.Extensions
                 summary = new
                 {
                     resourceCount = parsedList.Count,
+                    signalSiteCount = sites.Count,
                     blockCount = blocks.Count,
                     ioTagCount = ioTags.Count,
                     dbFieldCount = dbFields.Count,

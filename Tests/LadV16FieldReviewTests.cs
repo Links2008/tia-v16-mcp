@@ -1,0 +1,166 @@
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.Json;
+using SiemensMCPServer;
+using SiemensMCPServer.Extensions;
+using SiemensMCPServer.Offline;
+using Xunit;
+
+public sealed class LadV16FieldReviewTests
+{
+    private static JsonElement Run(string op, object input) => OfflineOperations.Execute(op, ExtensionWire.Json(input));
+    private static object Resource(string deviceId, string path, string xml) => new { deviceId, path, xml };
+    private static object Tags(string address = "%I0.0", string plc = "P1") =>
+        Resource(plc, address + ".xml", Run("build_tag_table_v16", new {
+            tableName = "Bench", tags = new[] { new { name = "Start", address, dataType = "Bool" } }
+        }).GetProperty("xml").GetString()!);
+    private const string Csv = "Name,Address,DataType\nStart,%I0.0,Bool";
+
+    [Fact] public void BothOrdersReportAllDeclarationVariants()
+    {
+        var resources = new[] { Tags(), Tags("%I1.0") };
+        JsonElement Audit(object[] files) => Run("io_table_audit_v16", new { ioCsv = Csv, resources = files });
+        var a = Audit(resources); var b = Audit(resources.Reverse().ToArray());
+        Assert.False(a.GetProperty("consistent").GetBoolean());
+        Assert.Equal(2, a.GetProperty("conflictingDeclarations").GetArrayLength());
+        Assert.Equal(a.GetRawText(), b.GetRawText());
+    }
+
+    [Fact] public void ProgramAndScreenCoverageAreIndependentAndStationScoped()
+    {
+        var same = Tags();
+        var bare = Run("io_table_audit_v16", new { ioCsv = Csv, resources = new[] { same } });
+        Assert.Equal("incomplete", bare.GetProperty("verdict").GetString());
+        Assert.Equal("not_provided", bare.GetProperty("coverage").GetProperty("hmi").GetString());
+        Assert.Equal("not_provided", bare.GetProperty("coverage").GetProperty("program").GetString());
+        var other = Run("io_table_audit_v16", new { ioCsv = Csv, resources = new[] { same,
+            Resource("P2", "read.xml", LadV16Tests.Sample()), Tags(plc: "P2") } });
+        Assert.False(other.GetProperty("consistent").GetBoolean());
+        Assert.Single(other.GetProperty("ambiguousSymbols").EnumerateArray());
+        Assert.Equal("P1", Assert.Single(other.GetProperty("unusedInLogic").EnumerateArray()).GetProperty("plcId").GetString());
+    }
+
+    [Fact] public void LatePagesRetainGlobalCountsAndLineNumbers()
+    {
+        var data = Csv + string.Concat(Enumerable.Range(1, 4100).Select(i => $"\nTag{i},%I{i}.0,Bool"));
+        var result = Run("io_table_audit_v16", new { ioCsv = data, resources = new[] { Tags() }, offset = 4096 });
+        Assert.Equal(4100, result.GetProperty("counts").GetProperty("missingInPlcDeclarations").GetInt32());
+        var rows = result.GetProperty("missingInPlcDeclarations");
+        Assert.Equal(4, rows.GetArrayLength());
+        Assert.Equal(4102, rows[3].GetProperty("row").GetInt32());
+        Assert.False(result.GetProperty("page").GetProperty("hasMore").GetBoolean());
+    }
+
+    [Fact] public void ArrayIndexSelectionIsExplicitAndBounded()
+    {
+        string members = string.Concat(Enumerable.Range(1, 60).Select(i => $"<Member Name='A{i}' Datatype='Array[1..8] of Bool'/>"));
+        string xml = "<Document><Engineering version='V16'/><SW.Blocks.GlobalDB ID='0'><AttributeList><Name>Line</Name><Interface>" +
+            "<Sections xmlns='http://www.siemens.com/automation/Openness/SW/Interface/v4'><Section Name='Static'>" +
+            "<Member Name='Ready' Datatype='Bool'/>" + members + "</Section></Sections></Interface></AttributeList></SW.Blocks.GlobalDB></Document>";
+        JsonElement Build(int index) => Run("build_hmi_from_plc_v16", new { resources = new[] { Resource("P1", "db", xml) },
+            hmiTableName = "Tags", connectionName = "Line1", skipOffset = 50,
+            arrayIndices = new System.Collections.Generic.Dictionary<string, int[]> { ["Line.A1"] = new[] { index } } });
+        var value = Build(3);
+        Assert.Equal(2, value.GetProperty("tagCount").GetInt32());
+        Assert.Contains(".A1[3]", value.GetProperty("xml").GetString());
+        Assert.Equal(9, value.GetProperty("skippedUnsupported").GetArrayLength());
+        Assert.Throws<ArgumentException>(() => Build(0));
+        var skipped = Run("build_hmi_from_plc_v16", new {
+            resources = new[] { Resource("P1", "db", xml.Replace("<Member Name='Ready' Datatype='Bool'/>", "")) },
+            hmiTableName = "Tags", connectionName = "Line1", skipOffset = 50 });
+        Assert.False(skipped.GetProperty("candidateAvailable").GetBoolean());
+        Assert.False(skipped.TryGetProperty("xml", out _));
+        Assert.Equal(10, skipped.GetProperty("skippedUnsupported").GetArrayLength());
+    }
+
+    [Fact] public void NetworkComparisonAndHandoverIncludeSourceEvidence()
+    {
+        var beforeXml = LadV16Tests.Sample();
+        var afterXml = beforeXml.Replace("Name='Start'", "Name='NewStart'");
+        var diff = Run("compare_lad_networks_v16", new { beforeXml, afterXml });
+        Assert.Equal("changed", diff.GetProperty("rows")[0].GetProperty("state").GetString());
+        Assert.Contains("[ ] NewStart", diff.GetProperty("html").GetString());
+        var docs = Run("generate_plc_docs_v16", new { resources = new[] { Resource("P1", "a.xml", beforeXml) } });
+        Assert.Contains("Start", docs.GetProperty("markdown").GetString());
+        Assert.Contains("a.xml", docs.GetProperty("markdown").GetString());
+        Assert.Contains("SHA-256", docs.GetProperty("markdown").GetString());
+    }
+
+    private static JsonElement Replay(string csv, int offset = 0)
+    {
+        string xml = LadV16Tests.Sample();
+        var target = new { components = new[] { "Motor" } };
+        return Run("replay_lad_trace_v16", new { deviceId = "P1", xml, expectedSha256 = TextListDocument.Hash(xml),
+            target, csv, offset, columns = new { command = new { components = new[] { "Start" } }, motor = target } });
+    }
+
+    [Fact] public void MissingSamplesStayUnknownAndPagingKeepsLastTransition()
+    {
+        var frames = Replay("timeMs,command,motor\n0,0,0\n10,1,0\n20,,0\n30,1,1", 1).GetProperty("frames");
+        Assert.Equal("command", frames[0].GetProperty("changed")[0].GetString());
+        Assert.Equal("condition_disagrees", frames[0].GetProperty("diagnostic").GetProperty("status").GetString());
+        Assert.Equal("unknown", frames[1].GetProperty("diagnostic").GetProperty("status").GetString());
+        Assert.Equal("active", frames[2].GetProperty("diagnostic").GetProperty("status").GetString());
+        Assert.Throws<ArgumentException>(() => Replay("timeMs,command,motor\n1,1,0\n1,0,0"));
+        Assert.Throws<ArgumentException>(() => Replay("timeMs,command,motor\n1,2,0"));
+    }
+
+    [Fact] public void MonitorEmitsCasesAndVerificationRequiresEveryObservation()
+    {
+        var monitor = Run("expand_plc_template_v16", new { pattern = "permissive_monitor", conditions = new[] { "Ready", "Available" } });
+        var bench = monitor.GetProperty("bench");
+        var cases = bench.GetProperty("cases");
+        Assert.Equal(3, cases.GetArrayLength());
+        foreach (var src in monitor.GetProperty("sources").EnumerateArray().Concat(bench.GetProperty("sources").EnumerateArray()))
+        {
+            var lint = Run("lint_scl_v16", new { files = new[] { src } });
+            Assert.Equal(0, lint.GetProperty("errorCount").GetInt32());
+        }
+        Assert.Contains("Actual_FirstMissing", bench.GetProperty("sources")[1].GetProperty("code").GetString());
+        var hash = bench.GetProperty("planSha256").GetString();
+        JsonElement Check(object observations, string? fingerprint) =>
+            Run("verify_plcsim_cases_v16", new { cases, observations, expectedPlanSha256 = fingerprint });
+        var ok = cases.EnumerateArray().Select((c,i) => new { index = i + 1, actual = c.GetProperty("expect") }).ToArray();
+        Assert.True(Check(ok, hash).GetProperty("passed").GetBoolean());
+        var bad = Check(new[] { new { index = 1, actual = new System.Collections.Generic.Dictionary<string, int> { ["FirstMissing"] = 2 } } }, hash);
+        Assert.Equal(1, bad.GetProperty("failed").GetInt32());
+        Assert.Equal(5, bad.GetProperty("missing").GetInt32());
+        Assert.Throws<ArgumentException>(() => Check(ok, "stale"));
+        Assert.Throws<ArgumentException>(() => Check(new[] { ok[0], ok[0] }, hash));
+        Assert.Throws<ArgumentException>(() => Run("expand_plc_template_v16", new { pattern = "sil_testbench", targetBlockName = "FB_Test", cases = new[] { new { name = "empty" } } }));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExcelColumnMappingPreservesRowsAndRejectsFormulas(bool formula)
+    {
+        using var stream = new MemoryStream();
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))
+        {
+            void Write(string name, string text)
+            {
+                using var writer = new StreamWriter(zip.CreateEntry("xl/" + name).Open(), new UTF8Encoding(false));
+                writer.Write(text);
+            }
+            const string ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+            Write("workbook.xml", $"<workbook xmlns='{ns}' xmlns:r='http://schemas.openxmlformats.org/officeDocument/2006/relationships'><sheets><sheet name='点表' r:id='r1'/></sheets></workbook>");
+            Write("_rels/workbook.xml.rels", "<Relationships xmlns='http://schemas.openxmlformats.org/package/2006/relationships'><Relationship Id='r1' Target='worksheets/sheet1.xml'/></Relationships>");
+            Write("sharedStrings.xml", $"<sst xmlns='{ns}'><si><t>Start</t></si></sst>");
+            Write("worksheets/sheet1.xml", $"<worksheet xmlns='{ns}'><sheetData><row r='2'/><row r='7'><c r='E7' t='s'><v>0</v></c>" +
+                "<c r='B7' t='inlineStr'><is><t>%I0.0</t></is></c><c r='C7' t='str'>" + (formula ? "<f>1+1</f>" : "") + "<v>Bool</v></c></row></sheetData></worksheet>");
+        }
+        var xlsxBase64 = Convert.ToBase64String(stream.ToArray());
+        var operation = "read_io_workbook_v16";
+        Assert.Equal("点表", Run(operation, new { xlsxBase64 }).GetProperty("sheets")[0].GetString());
+        JsonElement Extract() => Run(operation, new { xlsxBase64, sheet = "点表", headerRow = 2, nameColumn = "E" });
+        if (formula) { Assert.Throws<ArgumentException>(() => Extract()); return; }
+        var rows = Extract();
+        Assert.Equal(7, rows.GetProperty("sourceRows")[0].GetInt32());
+        var plc = Run("build_tag_table_v16", new { tableName = "Bench", tags = rows.GetProperty("tags") });
+        Assert.Contains("Start", plc.GetProperty("xml").GetString());
+    }
+}

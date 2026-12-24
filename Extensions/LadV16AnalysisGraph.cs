@@ -27,6 +27,7 @@ namespace SiemensMCPServer.Extensions
     internal sealed class LadV16Network
     {
         internal string BlockId = "", Id = "";
+        internal Func<string> ContentSignature = null!;
         private string? signatureCache;
         internal Func<string>? SignatureFactory;
         internal string Signature
@@ -154,6 +155,7 @@ namespace SiemensMCPServer.Extensions
                 {
                     BlockId = graph.BlockId,
                     Id = (string)unit.Attribute("ID")!,
+                    ContentSignature = () => NetworkSignature(net),
                     SignatureFactory = () => graph.HeaderSignature + ":" + netIndex + ":" + NetworkSignature(net)
                 };
                 foreach (var node in net.Element(Flg + "Parts")!.Elements())

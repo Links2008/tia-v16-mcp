@@ -8,7 +8,7 @@ namespace SiemensMCPServer.Extensions
     internal static class LadV16AnalysisOperations
     {
         internal static bool Supports(string operation) => operation == "trace_lad_v16" || operation == "diagnose_lad_v16" || operation == "change_impact_lad_v16";
-        private static object SymbolSchema(bool sample)
+        internal static object SymbolSchema(bool sample)
         {
             var properties = new Dictionary<string, object> {
                 ["scope"] = new { type = "string", @enum = new[] { "GlobalVariable", "LocalVariable" }, @default = "GlobalVariable" },

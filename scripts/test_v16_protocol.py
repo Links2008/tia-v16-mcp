@@ -54,16 +54,53 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
         self.assertTrue(edit(xml, {"action": "remove", "section": "Input", "name": "ValueA",
                                    "expectedDataType": "Int"}).get("isError"))
 
+    def test_field_review_operations_over_stdio(self):
+        changed = LAD.replace('Name="Start"', 'Name="Ready"')
+        review = self.invoke("compare_lad_networks_v16", {"beforeXml": LAD, "afterXml": changed})
+        self.assertIn("[ ] Ready", review["html"])
+        raw = {"xml": LAD, "expectedSha256": hashlib.sha256(LAD.encode()).hexdigest(),
+               "deviceId": "PLC1", "target": {"components": ["Motor"]},
+               "columns": {"start": {"components": ["Start"]}, "motor": {"components": ["Motor"]}},
+               "csv": "timeMs,start,motor\n0,0,0\n50,1,0\n100,1,1"}
+        trace = self.invoke("replay_lad_trace_v16", raw)
+        self.assertEqual(["blocked", "condition_disagrees", "active"],
+                         [f["diagnostic"]["status"] for f in trace["frames"]])
+        template = self.invoke("expand_plc_template_v16", {"pattern": "permissive_monitor",
+                               "conditions": ["Ready", "Available"]})
+        bench = template["bench"]
+        result = self.invoke("verify_plcsim_cases_v16", {"cases": bench["cases"],
+            "expectedPlanSha256": bench["planSha256"], "observations": [
+                {"index": 1, "actual": {"AllPresent": True, "FirstMissing": 0}},
+                {"index": 2, "actual": {"AllPresent": False, "FirstMissing": 1}},
+                {"index": 3, "actual": {"AllPresent": False, "FirstMissing": 2}}]})
+        self.assertTrue(result["passed"])
+        self.assertFalse(result["runtimeVerified"])
+
+    def test_readme_payload_and_replay_fixture(self):
+        base = Path(__file__).resolve().parent / "fixtures" / "v16"
+        xml = (base / "Logic_LAD.xml").read_text(encoding="utf-8-sig")
+        payload = json.loads((base / "replay.json").read_text(encoding="utf-8"))
+        trace = self.invoke("replay_lad_trace_v16", dict(payload, xml=xml,
+                            expectedSha256=hashlib.sha256(xml.encode()).hexdigest()))
+        self.assertEqual(["blocked", "condition_disagrees", "active", "unknown"],
+                         [f["diagnostic"]["status"] for f in trace["frames"]])
+        for name in ("README.md", "README.en.md"):
+            text = (base.parents[2] / name).read_text(encoding="utf-8-sig")
+            example = json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+            result = self.success(self.call("siemens_offline_analyze", **example))
+            self.assertIn("StartPB", result["xml"])
+            self.assertFalse(result["nativeCompileVerified"])
+
     def test_v16_catalog_describes_all_added_operations(self):
         catalog = json.loads(self.call("siemens_offline_catalog")["content"][0]["text"])
         self.assertEqual("V16", catalog["targetVersion"])
-        self.assertEqual(42, len(catalog["operations"]))
+        self.assertEqual(46, len(catalog["operations"]))
         sample = (Path(__file__).parent / "fixtures/v16/Logic_LAD.xml").read_text(encoding="utf-8-sig")
         refs = self.invoke("static_cross_references_v16", {"resources":[{"deviceId":"cpu","path":"Logic_LAD","xml":sample}]})
         self.assertTrue(refs["staticAnalysisOnly"])
         self.assertEqual({"EnableTest":"read", "SampleValid":"read", "Accepted":"write"},
                          {r["symbol"]:r["access"] for r in refs["page"]["items"] if r["language"]=="LAD"})
-        for operation in ("inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16", "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16"):
+        for operation in ("read_io_workbook_v16", "compare_lad_networks_v16", "replay_lad_trace_v16", "verify_plcsim_cases_v16", "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "inspect_template_v16", "build_screen_package_v16", "inspect_screen_drawing", "xref_session_v16", "production_safety_audit_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16", "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16"):
             response = self.call("siemens_offline_describe", operation=operation)
             self.assertFalse(response.get("isError"), response)
 

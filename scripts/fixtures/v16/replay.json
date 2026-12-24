@@ -1,0 +1,30 @@
+{
+  "deviceId": "PLC1",
+  "target": {
+    "scope": "LocalVariable",
+    "components": [
+      "Accepted"
+    ]
+  },
+  "columns": {
+    "EnableTest": {
+      "scope": "LocalVariable",
+      "components": [
+        "EnableTest"
+      ]
+    },
+    "SampleValid": {
+      "scope": "LocalVariable",
+      "components": [
+        "SampleValid"
+      ]
+    },
+    "Accepted": {
+      "scope": "LocalVariable",
+      "components": [
+        "Accepted"
+      ]
+    }
+  },
+  "csv": "timeMs,EnableTest,SampleValid,Accepted\n0,1,0,0\n10,1,1,0\n20,1,1,1\n30,1,,0"
+}

@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
+using System.Text.RegularExpressions;
 using SiemensMCPServer.Mcp;
 
 namespace SiemensMCPServer.Extensions
@@ -29,6 +30,9 @@ namespace SiemensMCPServer.Extensions
             public string SessionId { get; set; } = "";
             public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
             public string[] FilterSymbols { get; set; } = Array.Empty<string>();
+            public Dictionary<string, int[]> ArrayIndices { get; set; } = new Dictionary<string, int[]>();
+            public int SkipOffset { get; set; }
+            public int SkipLimit { get; set; } = 50;
             public bool IncludeAlarmsFromWordArrays { get; set; } = true;
         }
 
@@ -74,6 +78,10 @@ namespace SiemensMCPServer.Extensions
                         }
                     },
                     filterSymbols = new { type = "array", maxItems = 512, items = new { type = "string", maxLength = 256 }, description = "可选：仅导出匹配这些前缀或精确符号的变量（如 DB_Motor、StartBtn）。" },
+                    arrayIndices = new { type = "object", description = "Explicit GlobalDB array indices by exact symbol, e.g. DB_Line.Ready. Symbolic mapping only.",
+                        additionalProperties = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "integer" } } },
+                    skipOffset = new { type = "integer", minimum = 0, description = "Offset in each skipped list. The candidate XML stays the same." },
+                    skipLimit = new { type = "integer", minimum = 1, maximum = 256, @default = 50 },
                     includeAlarmsFromWordArrays = new { type = "boolean", @default = true, description = "是否自动为 名称含 Alarm 或 Fault 的 Word 标量生成 HMI 离散量报警位映射建议清单。" }
                 }
             };
@@ -82,6 +90,8 @@ namespace SiemensMCPServer.Extensions
         public static JsonElement Run(JsonElement args)
         {
             var input = ExtensionWire.Parse<Input>(args);
+            if (input.SkipOffset < 0 || input.SkipLimit < 1 || input.SkipLimit > 256)
+                throw new ArgumentException("skipOffset >= 0, skipLimit = 1..256");
             string tableName = (input.HmiTableName ?? "").Trim();
             string connName = (input.ConnectionName ?? "").Trim();
             if (tableName.Length == 0 || tableName.Length > 128 || tableName.Any(c => char.IsControl(c) || "\\/:*?\"<>|".IndexOf(c) >= 0))
@@ -122,6 +132,11 @@ namespace SiemensMCPServer.Extensions
                 return filters.Any(f => LadV16CrossReferences.MatchesSymbol(f, sym, false));
             }
 
+            if (input.ArrayIndices == null || input.ArrayIndices.Count > 128 ||
+                input.ArrayIndices.Any(x => x.Value == null || x.Value.Length < 1 || x.Value.Length > 128 ||
+                    x.Value.Distinct().Count() != x.Value.Length) || input.ArrayIndices.Sum(x => x.Value.Length) > 2000)
+                throw new ArgumentException("Invalid or duplicate array index selection.");
+            var pendingArrays = new HashSet<string>(input.ArrayIndices.Keys, StringComparer.Ordinal);
             var candidates = new List<HmiTagCandidate>();
             var seenHmiNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var skippedSafety = new List<string>();
@@ -176,6 +191,26 @@ namespace SiemensMCPServer.Extensions
                         if (!string.Equals(row.Access, "declaration", StringComparison.OrdinalIgnoreCase)) continue;
                         if (row.Symbol.IndexOf('.') < 0) continue; // 跳过 DB 根声明本身
                         if (!MatchesFilter(row.Symbol) || !CanExpose(res, row.Symbol)) continue;
+                        if (input.ArrayIndices.TryGetValue(row.Symbol, out var indices))
+                        {
+                            var type = Regex.Match(row.Detail, @"\AArray\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s+of\s+([A-Za-z]+)\z",
+                                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+                            if (!type.Success || !int.TryParse(type.Groups[1].Value, out int low) ||
+                                !int.TryParse(type.Groups[2].Value, out int high) || indices.Any(i => i < low || i > high) ||
+                                !TryMapHmiType(type.Groups[3].Value, out var mapped, out int bytes) ||
+                                mapped == "String" || mapped == "WString" || input.AddressAccessMode != "Symbolic")
+                                throw new ArgumentException("Unsupported DB array or invalid index: " + row.Symbol);
+                            pendingArrays.Remove(row.Symbol);
+                            foreach (int index in indices)
+                            {
+                                string symbol = row.Symbol + "[" + index.ToString(CultureInfo.InvariantCulture) + "]";
+                                candidates.Add(new HmiTagCandidate {
+                                    HmiName = MakeUniqueHmiName(input.NamePrefix + symbol.TrimEnd(']'), seenHmiNames),
+                                    ControllerSymbol = FormatQuotedControllerTag(symbol), PlcDataType = type.Groups[3].Value,
+                                    HmiDataType = mapped, ByteLength = bytes });
+                            }
+                            continue;
+                        }
                         if (!TryMapHmiType(row.Detail, out string hmiDt, out int byteLen))
                         {
                             skippedUnsupported.Add(row.Symbol + ":" + row.Detail);
@@ -195,8 +230,25 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            if (candidates.Count == 0)
+            if (pendingArrays.Count != 0)
+                throw new ArgumentException("Selected array is absent, excluded or inaccessible: " + pendingArrays.First());
+            var largest = Math.Max(skippedSafety.Count, Math.Max(skippedUnsupported.Count, hidden.Count));
+            bool more = (long)input.SkipOffset + input.SkipLimit < largest;
+            var skipPage = new { input.SkipOffset, input.SkipLimit, hasMore = more,
+                nextOffset = more ? (int?)(input.SkipOffset + input.SkipLimit) : null };
+            if (candidates.Count == 0 && largest == 0)
                 throw new ArgumentException("未从提供的 PLC 资源中提取到可映射至 HMI 的非安全标量/字符串变量。");
+            if (candidates.Count == 0)
+                return ExtensionWire.Json(new {
+                    candidateAvailable = false, tagCount = 0, skipPage,
+                    skippedSafetyCount = skippedSafety.Count,
+                    skippedSafety = skippedSafety.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
+                    skippedUnsupportedCount = skippedUnsupported.Count,
+                    skippedUnsupported = skippedUnsupported.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
+                    skippedInaccessibleCount = hidden.Count,
+                    skippedInaccessible = hidden.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
+                    nativeCompileVerified = false, nextStep = "No candidate. Review skipped declarations before import."
+                });
             if (candidates.Count > 2000)
                 throw new ArgumentException("Too many HMI tags. Limit the selection to 2000 symbols.");
             if (input.AddressAccessMode == "Absolute" && candidates.Any(c => string.IsNullOrWhiteSpace(c.LogicalAddress)))
@@ -294,13 +346,15 @@ namespace SiemensMCPServer.Extensions
                 hmiTableName = tableName,
                 connectionName = connName,
                 acquisitionCycle = cycle,
+                candidateAvailable = true,
                 tagCount = candidates.Count,
+                skipPage,
                 skippedSafetyCount = skippedSafety.Count,
-                skippedSafety = skippedSafety.Take(50).ToArray(),
+                skippedSafety = skippedSafety.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
                 skippedUnsupportedCount = skippedUnsupported.Count,
-                skippedUnsupported = skippedUnsupported.Take(50).ToArray(),
+                skippedUnsupported = skippedUnsupported.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
                 skippedInaccessibleCount = hidden.Count,
-                skippedInaccessible = hidden.Take(50).ToArray(),
+                skippedInaccessible = hidden.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
                 discreteAlarmSuggestions = discreteAlarms.ToArray(),
                 sha256 = TextListDocument.Hash(xml),
                 xml,

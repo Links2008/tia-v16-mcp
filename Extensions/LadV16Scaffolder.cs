@@ -11,7 +11,7 @@ namespace SiemensMCPServer.Extensions
 {
     /// <summary>
     /// 工业 PLC 数据驱动脚手架与模板展开引擎（expand_plc_template_v16）：
-    /// 内置 5 套高频工业模式（state_machine、device_array、io_mapping、alarm_matrix、sil_testbench）
+    /// 内置 6 套工业模式（state_machine、device_array、io_mapping、alarm_matrix、sil_testbench、permissive_monitor）
     /// 与通用占位符展开（custom_template），一键产出可直接交由 plc_batch_generate_sources / plc_apply_engineering 导入的成套源码与 XML。
     /// </summary>
     internal static class LadV16Scaffolder
@@ -30,9 +30,10 @@ namespace SiemensMCPServer.Extensions
                     pattern = new
                     {
                         type = "string",
-                        @enum = new[] { "state_machine", "device_array", "io_mapping", "alarm_matrix", "sil_testbench", "custom_template" },
-                        description = "工业模式：state_machine(PackML/顺控状态机)、device_array(多设备UDT+多重背景FB+DB+变量表+监控表)、io_mapping(DI/DO/AI/AO标准映射)、alarm_matrix(报警矩阵+字位映射)、sil_testbench(PLCSIM自动化测试台)、custom_template(通用{{key}}批量展开)。"
+                        @enum = new[] { "state_machine", "device_array", "io_mapping", "alarm_matrix", "sil_testbench", "permissive_monitor", "custom_template" },
+                        description = "工业模式：state_machine(PackML/顺控状态机)、device_array(多设备UDT+多重背景FB+DB+变量表+监控表)、io_mapping(DI/DO/AI/AO标准映射)、alarm_matrix(报警矩阵+字位映射)、sil_testbench(PLCSIM自动化测试台)、permissive_monitor(条件缺失诊断及仿真用例)、custom_template(通用{{key}}批量展开)。"
                     },
+                    conditions = new { type = "array", minItems = 1, maxItems = 24, items = new { type = "string", description = "Diagnostic condition name, e.g. DownstreamReady" } },
                     blockName = new { type = "string", maxLength = 128 },
                     dbName = new { type = "string", maxLength = 128 },
                     groupName = new { type = "string", maxLength = 128 },
@@ -71,10 +72,52 @@ namespace SiemensMCPServer.Extensions
                 case "io_mapping": return BuildIoMapping(args);
                 case "alarm_matrix": return BuildAlarmMatrix(args);
                 case "sil_testbench": return BuildSilTestBench(args);
+                case "permissive_monitor": return BuildMonitor(args);
                 case "custom_template": return BuildCustomTemplate(args);
                 default:
                     throw new ArgumentException("不支持的脚手架模式 pattern: " + pattern);
             }
+        }
+
+        // Diagnostic signals only. No equipment outputs or safety actions.
+        private static JsonElement BuildMonitor(JsonElement args)
+        {
+            string name = GetString(args, "blockName", "FB_ConditionReport");
+            if (!Regex.IsMatch(name, @"\AFB_[A-Za-z][A-Za-z0-9_]{0,49}\z") ||
+                !args.TryGetProperty("conditions", out var list) || list.ValueKind != JsonValueKind.Array ||
+                list.GetArrayLength() < 1 || list.GetArrayLength() > 24)
+                throw new ArgumentException("Use FB_Name and 1..24 diagnostic conditions.");
+            var keys = list.EnumerateArray().Select(k => k.ValueKind == JsonValueKind.String ? k.GetString() ?? "" : "").ToArray();
+            if (keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != keys.Length ||
+                keys.Any(k => !Regex.IsMatch(k, @"\A[A-Za-z][A-Za-z0-9_]{0,39}\z")))
+                throw new ArgumentException("Use distinct ASCII identifiers for condition names.");
+            var code = new StringBuilder();
+            code.AppendLine("FUNCTION_BLOCK \"" + name + "\"");
+            code.AppendLine("VERSION : 0.1");
+            code.AppendLine("   VAR_INPUT");
+            foreach (string key in keys) code.AppendLine($"      i_{key} : Bool;");
+            code.AppendLine("   END_VAR");
+            code.AppendLine("   VAR_OUTPUT");
+            code.AppendLine("      AllPresent : Bool;");
+            code.AppendLine("      FirstMissing : Int;");
+            code.AppendLine("   END_VAR");
+            code.AppendLine("BEGIN");
+            code.AppendLine("   #FirstMissing := 0;");
+            for (int i = 0; i < keys.Length; i++)
+                code.AppendLine($"   {(i == 0 ? "IF" : "ELSIF")} NOT #i_{keys[i]} THEN\n      #FirstMissing := {i + 1};");
+            code.AppendLine("   END_IF;");
+            code.AppendLine("   #AllPresent := (#FirstMissing = 0);");
+            code.AppendLine("END_FUNCTION_BLOCK");
+            var cases = Enumerable.Range(0, keys.Length + 1).Select(i => new {
+                name = i == 0 ? "All present" : "Missing " + keys[i - 1],
+                inputs = keys.ToDictionary(k => "i_" + k, k => i == 0 || k != keys[i - 1]),
+                settleCycles = 1, expect = new Dictionary<string, object> { ["AllPresent"] = i == 0, ["FirstMissing"] = i }
+            }).ToArray();
+            var bench = BuildSilTestBench(ExtensionWire.Json(new { targetBlockName = name, cases }));
+            return ExtensionWire.Json(new { pattern = "permissive_monitor", conditions = keys,
+                sources = new[] { new { name = name + ".scl", language = "SCL", code = code.ToString() } },
+                bench, nativeCompileVerified = false, runtimeVerified = false,
+                scope = "Diagnostic candidate. FirstMissing follows list priority, not incident chronology. Review cases independently." });
         }
 
         private static string SanitizeIdent(string raw, string fallback)
@@ -797,6 +840,24 @@ namespace SiemensMCPServer.Extensions
         }
 
         // ==================== 5. PLCSIM 自动化 SIL 测试台 ====================
+        private static void RegisterPorts(Dictionary<string, string> values, Dictionary<string, string> ports)
+        {
+            if (values.Count > 128 || values.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != values.Count)
+                throw new ArgumentException("Duplicate or excessive test ports.");
+            foreach (var pair in values)
+            {
+                string literal = pair.Value.Trim();
+                if (literal.Length > 256 || !Regex.IsMatch(literal,
+                    @"\A(?:true|false|[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|(?:T|TIME)#[+-]?(?:\d+(?:ms|d|h|m|s))+|'[^'\r\n]*')\z",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
+                    throw new ArgumentException("Use a scalar SCL test literal for " + pair.Key);
+                string type = InferSclType(literal);
+                if (ports.TryGetValue(pair.Key, out string? previous) && previous != type)
+                    throw new ArgumentException("Use the same literal type across cases: " + pair.Key);
+                ports[pair.Key] = type;
+            }
+        }
+
         private static JsonElement BuildSilTestBench(JsonElement args)
         {
             string targetBlock = SanitizeIdent(GetString(args, "targetBlockName", ""), "");
@@ -812,6 +873,7 @@ namespace SiemensMCPServer.Extensions
             if (!args.TryGetProperty("cases", out var casesEl) || casesEl.ValueKind != JsonValueKind.Array || casesEl.GetArrayLength() == 0)
                 throw new ArgumentException("sil_testbench 模式需要非空 cases 测试用例数组。");
 
+            LadV16CaseReview.Validate(casesEl);
             var cases = new List<(string Name, Dictionary<string, string> Inputs, int SettleCycles, Dictionary<string, string> Expect)>();
             var allInputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var allOutputs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -824,10 +886,17 @@ namespace SiemensMCPServer.Extensions
                 int settle = Math.Max(1, GetInt(c, "settleCycles", 1));
                 var ins = ReadValueMap(c, "inputs");
                 var exps = ReadValueMap(c, "expect");
-                foreach (var kv in ins) if (!allInputs.ContainsKey(kv.Key)) allInputs[kv.Key] = InferSclType(kv.Value);
-                foreach (var kv in exps) if (!allOutputs.ContainsKey(kv.Key)) allOutputs[kv.Key] = InferSclType(kv.Value);
+                RegisterPorts(ins, allInputs);
+                RegisterPorts(exps, allOutputs);
                 cases.Add((cname, ins, settle, exps));
             }
+
+            if (allInputs.Keys.Intersect(allOutputs.Keys, StringComparer.OrdinalIgnoreCase).Any() ||
+                allInputs.Keys.Concat(allOutputs.Keys).Any(k => k.Length > 100 || SanitizeIdent(k, "") != k))
+                throw new ArgumentException("Use distinct SCL input/output identifiers up to 100 characters.");
+            foreach (var tc in cases)
+                if (tc.Inputs.Count != allInputs.Count || !tc.Inputs.Keys.All(allInputs.ContainsKey))
+                    throw new ArgumentException("Every case must explicitly set every input. Do not inherit stale stimulus.");
 
             var db = new StringBuilder();
             db.AppendLine("DATA_BLOCK \"" + resDbName + "\"");
@@ -842,6 +911,8 @@ namespace SiemensMCPServer.Extensions
             db.AppendLine("      FailCount : Int;");
             db.AppendLine("      FailedCaseIndex : Int;");
             db.AppendLine("      CurrentCaseIndex : Int;");
+            foreach (var output in allOutputs)
+                db.AppendLine($"      Actual_{SanitizeIdent(output.Key, "out")} : Array[1..{cases.Count}] of {output.Value};");
             db.AppendLine("   END_VAR");
             db.AppendLine("BEGIN");
             db.AppendLine("END_DATA_BLOCK");
@@ -908,15 +979,13 @@ namespace SiemensMCPServer.Extensions
                 var tc = cases[i];
                 fb.AppendLine("      " + (i + 1) + ": // " + tc.Name);
                 fb.AppendLine("         IF #sCycle >= " + tc.SettleCycles + " THEN");
-                if (tc.Expect.Count == 0)
+                foreach (var output in allOutputs)
                 {
-                    fb.AppendLine("            #tCaseOk := TRUE;");
+                    string id = SanitizeIdent(output.Key, "out");
+                    fb.AppendLine($"            \"{resDbName}\".Actual_{id}[{i + 1}] := #out_{id};");
                 }
-                else
-                {
-                    string cond = string.Join(" AND ", tc.Expect.Select(kv => "(#out_" + SanitizeIdent(kv.Key, "out") + " = " + kv.Value + ")"));
-                    fb.AppendLine("            #tCaseOk := " + cond + ";");
-                }
+                string cond = string.Join(" AND ", tc.Expect.Select(kv => "(#out_" + SanitizeIdent(kv.Key, "out") + " = " + kv.Value + ")"));
+                fb.AppendLine("            #tCaseOk := " + cond + ";");
                 fb.AppendLine("            IF #tCaseOk THEN");
                 fb.AppendLine("               \"" + resDbName + "\".PassCount := \"" + resDbName + "\".PassCount + 1;");
                 fb.AppendLine("            ELSE");
@@ -957,6 +1026,9 @@ namespace SiemensMCPServer.Extensions
                 pattern = "sil_testbench",
                 targetBlockName = targetBlock,
                 caseCount = cases.Count,
+                resultDbName = resDbName,
+                planSha256 = LadV16CaseReview.PlanHash(casesEl),
+                cases = casesEl,
                 sources,
                 watchTableXml = watchXml,
                 nativeCompileVerified = false,
@@ -1034,7 +1106,7 @@ namespace SiemensMCPServer.Extensions
                 return "Time";
             if (v.StartsWith("'", StringComparison.Ordinal))
                 return "String";
-            if (v.IndexOf('.') >= 0 && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            if ((v.IndexOf('.') >= 0 || v.IndexOf('E') >= 0 || v.IndexOf('e') >= 0) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
                 return "Real";
             if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
                 return "Int";

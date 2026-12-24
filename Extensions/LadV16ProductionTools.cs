@@ -31,6 +31,8 @@ namespace SiemensMCPServer.Extensions
         [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
         internal sealed class IoAuditInput
         {
+            public int Offset { get; set; }
+            public int MaxItems { get; set; } = 64;
             [JsonRequired] public string IoCsv { get; set; } = "";
             public string SessionId { get; set; } = "";
             public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
@@ -67,6 +69,8 @@ namespace SiemensMCPServer.Extensions
                 required = new[] { "ioCsv" },
                 properties = new
                 {
+                    offset = new { type = "integer", minimum = 0, description = "每类明细共用的起始偏移量。保持输入不变，按 nextOffset 翻页。" },
+                    maxItems = new { type = "integer", minimum = 1, maximum = 256, @default = 64 },
                     ioCsv = new { type = "string", minLength = 1, maxLength = 2097152, description = "电气图纸导出的标准 CSV 点表（支持逗号/分号/制表符分隔及中英文表头：符号/变量名、地址、数据类型、注释）。" },
                     sessionId = new { type = "string", maxLength = 64, description = "可选：引用已建立的 xref_session_v16 会话 ID，零重解析地核验整仓千块级工程（可与 resources 二选一或合并）。" },
                     resources = res,
@@ -140,7 +144,7 @@ namespace SiemensMCPServer.Extensions
         /// 严格按 RFC 4180 解析 CSV 行：支持自动探测 ,/;/\t 分隔符、仅在字段起始位置进入引号模式（保留 2" 等英寸符）、
         /// 拦截未闭合引号并保留原始 1-based 行号。
         /// </summary>
-        private static List<(int lineNo, string[] cols)> ParseCsvRows(string text)
+        internal static List<(int lineNo, string[] cols)> ParseCsvRows(string text)
         {
             var rows = new List<(int, string[])>();
             string clean = text.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n');
@@ -271,9 +275,11 @@ namespace SiemensMCPServer.Extensions
             if (sessionParsed.Count == 0 && directResources.Length == 0)
                 throw new ArgumentException("io_table_audit_v16 需要提供有效 sessionId 或 1..256 份 resources。");
 
+            if (input.Offset < 0 || input.MaxItems < 1 || input.MaxItems > 256)
+                throw new ArgumentException("offset >= 0, maxItems = 1..256");
             var rows = ParseCsvRows(input.IoCsv);
             if (rows.Count < 2) throw new ArgumentException("ioCsv 至少需要表头和 1 行数据。");
-            if (rows.Count > 4097) throw new ArgumentException("ioCsv 最多支持 4096 行点表数据。");
+            if (rows.Count > 16385) throw new ArgumentException("ioCsv 最多支持 16384 行点表数据。");
 
             bool hasReplacementChar = input.IoCsv.IndexOf('\uFFFD') >= 0;
 
@@ -341,6 +347,7 @@ namespace SiemensMCPServer.Extensions
                 if (LadV16ProductionAudit.TryParseMemoryBitRange(kv.Value.address, out char area, out long sBit, out long eBit))
                     sheetRanges.Add((area, sBit, eBit, kv.Value.row, kv.Key, kv.Value.address));
             }
+            int comparisons = 0;
             foreach (var grp in sheetRanges.GroupBy(x => x.Area))
             {
                 var ordered = grp.OrderBy(x => x.StartBit).ThenBy(x => x.EndBit).ToList();
@@ -351,6 +358,8 @@ namespace SiemensMCPServer.Extensions
                     {
                         var b = ordered[j];
                         if (b.StartBit > a.EndBit) break;
+                        if (++comparisons > 250000 || duplicateAddresses.Count > 50000)
+                            throw new ArgumentException("Too many overlapping addresses. Review repeated address ranges first.");
                         if (string.Equals(StripPeripheralSuffix(a.Addr), StripPeripheralSuffix(b.Addr), StringComparison.OrdinalIgnoreCase)) continue;
                         duplicateAddresses.Add(new
                         {
@@ -370,48 +379,41 @@ namespace SiemensMCPServer.Extensions
             var plcDeclsBySymbol = new Dictionary<string, List<(string plc, string address, string dataType)>>(StringComparer.OrdinalIgnoreCase);
             var seenPlcDeclKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var allDeclsList = new List<(string plc, string name, string address)>();
+            if (sheetBySymbol.Count == 0) throw new ArgumentException("No usable I/O rows.");
+            var declarations = new List<(string plc, string name, string addr, string type, string path)>();
+            var evidenceGaps = new HashSet<string>(StringComparer.Ordinal);
+            var programDevices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedExactSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var usedRootSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var hmiInputs = new List<HmiResourceInput>();
             long totalChars = 0;
             int nodeCounter = 0;
 
-            void AddUsedSymbol(string sym)
+            void AddUsedSymbol(string plc, string sym)
             {
                 if (string.IsNullOrWhiteSpace(sym)) return;
-                usedExactSymbols.Add(sym);
+                usedExactSymbols.Add(plc + "\n" + sym);
                 int cut = sym.IndexOfAny(new[] { '.', '[' });
-                usedRootSymbols.Add(cut > 0 ? sym.Substring(0, cut) : sym);
+                usedRootSymbols.Add(plc + "\n" + (cut > 0 ? sym.Substring(0, cut) : sym));
             }
 
             void ConsumeParsedIo(LadV16CrossReferences.ParsedResource parsed)
             {
                 allDeclsList.AddRange(parsed.Declarations);
+                foreach (string limit in parsed.Limitations) evidenceGaps.Add(parsed.Path + ": " + limit);
 
-                var typeLookup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var td in parsed.TagDeclarations)
-                {
-                    if (!string.IsNullOrWhiteSpace(td.name) && !string.IsNullOrWhiteSpace(td.dataType))
-                        typeLookup[td.plc + "\n" + td.name] = td.dataType;
-                }
-
-                foreach (var d in parsed.Declarations)
-                {
-                    if (string.IsNullOrWhiteSpace(d.name)) continue;
-                    string uniq = d.plc + "\n" + d.name;
-                    if (!seenPlcDeclKeys.Add(uniq)) continue;
-                    typeLookup.TryGetValue(uniq, out string? dt);
-                    if (!plcDeclsBySymbol.TryGetValue(d.name, out var list))
-                    {
-                        list = new List<(string, string, string)>();
-                        plcDeclsBySymbol[d.name] = list;
-                    }
-                    list.Add((d.plc, NormalizeAddress(d.address), dt ?? ""));
-                }
+                if (parsed.Kind == "FC" || parsed.Kind == "FB" || parsed.Kind == "OB")
+                    programDevices.Add(parsed.DeviceId);
+                if (parsed.Kind == "PlcTagTable")
+                    foreach (var d in parsed.TagDeclarations)
+                        declarations.Add((d.plc, d.name, NormalizeAddress(d.address), d.dataType, parsed.Path));
+                else
+                    foreach (var d in parsed.Declarations)
+                        declarations.Add((d.plc, d.name, NormalizeAddress(d.address), "", parsed.Path));
                 foreach (var row in parsed.PlcRows)
                 {
-                    if (!string.Equals(row.Access, "declaration", StringComparison.OrdinalIgnoreCase))
-                        AddUsedSymbol(row.Symbol);
+                    if (row.Access != "declaration" && row.Scope != "LocalVariable" && row.Access != "call")
+                        AddUsedSymbol(parsed.DeviceId, row.Symbol);
                 }
                 if (parsed.IsHmi && parsed.HmiInput != null) hmiInputs.Add(parsed.HmiInput);
             }
@@ -436,10 +438,34 @@ namespace SiemensMCPServer.Extensions
                 {
                     // 纳入纯文本 .scl 源文件中的符号引用，避免误报 unusedInLogic
                     var scl = LadV16ProductionAudit.AnalyzePlainScl(r);
-                    foreach (string s in scl.ReferencedGlobalSymbols) AddUsedSymbol(s);
+                    programDevices.Add(r.DeviceId);
+                    foreach (string s in scl.ReferencedGlobalSymbols) AddUsedSymbol(r.DeviceId, s);
                 }
             }
 
+            // Compare all variants before de-duplication. A stale export must never win by input order.
+            var conflicts = new List<object>();
+            var ambiguous = new List<object>();
+            var comparer = StringComparer.OrdinalIgnoreCase;
+            var groups = declarations.Where(d => !string.IsNullOrWhiteSpace(d.name))
+                .OrderBy(d => d.plc, StringComparer.Ordinal).ThenBy(d => d.name, StringComparer.Ordinal)
+                .ThenBy(d => d.path, StringComparer.Ordinal).ThenBy(d => d.addr, StringComparer.Ordinal)
+                .ThenBy(d => d.type, StringComparer.Ordinal).GroupBy(d => d.plc + "\n" + d.name, comparer);
+            foreach (var group in groups)
+            {
+                seenPlcDeclKeys.Add(group.Key);
+                var variants = group.GroupBy(d => StripPeripheralSuffix(d.addr) + "\n" + d.type, comparer).ToArray();
+                foreach (var variant in variants)
+                {
+                    var d = variant.First();
+                    if (!plcDeclsBySymbol.TryGetValue(d.name, out var entries))
+                        plcDeclsBySymbol[d.name] = entries = new List<(string, string, string)>();
+                    entries.Add((d.plc, d.addr, d.type));
+                }
+                if (variants.Length > 1)
+                    foreach (var d in group)
+                        conflicts.Add(new { plcId = d.plc, symbol = d.name, address = d.addr, dataType = d.type, d.path });
+            }
             var missingInPlc = new List<object>();
             var addressMismatches = new List<object>();
             var dataTypeMismatches = new List<object>();
@@ -451,6 +477,9 @@ namespace SiemensMCPServer.Extensions
                 var entry = kv.Value;
                 if (plcDeclsBySymbol.TryGetValue(sym, out var plcEntries))
                 {
+                    var stations = plcEntries.Select(t => t.plc).Distinct(comparer).ToArray();
+                    if (stations.Length > 1)
+                        ambiguous.Add(new { symbol = sym, row = entry.row, plcIds = stations });
                     foreach (var plc in plcEntries)
                     {
                         if (entry.address.Length > 0 && plc.address.Length > 0
@@ -491,10 +520,17 @@ namespace SiemensMCPServer.Extensions
                     });
                 }
 
-                bool used = usedExactSymbols.Contains(sym) || usedRootSymbols.Contains(sym);
-                if (!used)
+                if (plcEntries == null)
                 {
-                    unusedInLogic.Add(new { symbol = sym, sheetAddress = entry.address, comment = entry.comment });
+                    unusedInLogic.Add(new { symbol = sym, sheetAddress = entry.address, comment = entry.comment, status = "undeclared" });
+                    continue;
+                }
+                foreach (string plc in plcEntries.Select(t => t.plc).Distinct(comparer))
+                {
+                    string key = plc + "\n" + sym;
+                    if (!usedExactSymbols.Contains(key) && !usedRootSymbols.Contains(key))
+                        unusedInLogic.Add(new { plcId = plc, symbol = sym, sheetAddress = entry.address, comment = entry.comment,
+                            status = programDevices.Contains(plc) ? "no_reference_in_supplied_files" : "not_checked" });
                 }
             }
 
@@ -535,7 +571,7 @@ namespace SiemensMCPServer.Extensions
                 .Where(h => h.Status == "unmapped" || h.Status == "unresolved" || h.Status == "ambiguous")
                 .ToList();
 
-            bool consistent = duplicateRows.Count == 0
+            bool consistent = !hasReplacementChar && conflicts.Count == 0 && ambiguous.Count == 0 && duplicateRows.Count == 0
                 && duplicateAddresses.Count == 0
                 && missingInPlc.Count == 0
                 && addressMismatches.Count == 0
@@ -543,15 +579,38 @@ namespace SiemensMCPServer.Extensions
                 && undeclaredPhysicalInPlc.Count == 0
                 && brokenHmiAll.Count == 0;
 
+            int largest = new[] { conflicts.Count, ambiguous.Count, duplicateRows.Count, duplicateAddresses.Count,
+                missingInPlc.Count, addressMismatches.Count, dataTypeMismatches.Count, undeclaredPhysicalInPlc.Count,
+                unusedInLogic.Count, brokenHmiAll.Count }.Max();
+            bool more = (long)input.Offset + input.MaxItems < largest;
+            gaps.UnionWith(evidenceGaps);
+            var uncheckedDevices = declarations.Select(d => d.plc).Distinct(comparer).Where(d => !programDevices.Contains(d)).OrderBy(d => d).ToArray();
+            bool incomplete = programDevices.Count == 0 || uncheckedDevices.Length != 0 || hmiRows.Count == 0 ||
+                gaps.Count != 0 || symCol < 0 || addrCol < 0 || typeCol < 0 ||
+                sheetBySymbol.Values.Any(r => r.address.Length == 0 || r.dataType.Length == 0);
             return ExtensionWire.Json(new
             {
                 ok = true,
                 consistent,
+                verdict = !consistent ? "differences" : incomplete ? "incomplete" : "matched_supplied_evidence",
+                scope = "Consistency covers supplied declarations and resolved evidence only. No runtime verification.",
+                coverage = new {
+                    program = programDevices.Count == 0 ? "not_provided" : uncheckedDevices.Length > 0 ? "partial" : "supplied",
+                    uncheckedDevices,
+                    hmi = hmiInputs.Count == 0 ? "not_provided" : hmiRows.Count == 0 ? "no_binding_evidence" : "supplied",
+                    limitationCount = gaps.Count,
+                    limitations = gaps.OrderBy(x => x).Take(32).ToArray()
+                },
+                page = new { input.Offset, input.MaxItems, hasMore = more, nextOffset = more ? (int?)(input.Offset + input.MaxItems) : null },
+                conflictingDeclarations = conflicts.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                ambiguousSymbols = ambiguous.Skip(input.Offset).Take(input.MaxItems).ToArray(),
                 sheetRows = sheetBySymbol.Count,
                 plcDeclaredCount = seenPlcDeclKeys.Count,
                 encodingWarning = hasReplacementChar ? "检测到 UTF-8 替换字符 (\\uFFFD)，原始 CSV 可能为 GBK/ANSI 编码，请先转为 UTF-8 后复核。" : null,
                 counts = new
                 {
+                    conflictingDeclarations = conflicts.Count,
+                    ambiguousSymbols = ambiguous.Count,
                     duplicateRows = duplicateRows.Count,
                     duplicateAddresses = duplicateAddresses.Count,
                     missingInPlcDeclarations = missingInPlc.Count,
@@ -561,16 +620,16 @@ namespace SiemensMCPServer.Extensions
                     unusedInLogic = unusedInLogic.Count,
                     brokenHmiBindings = brokenHmiAll.Count
                 },
-                duplicateRows = duplicateRows.Take(64).ToArray(),
-                duplicateAddresses = duplicateAddresses.Take(64).ToArray(),
-                missingInPlcDeclarations = missingInPlc.Take(64).ToArray(),
-                addressMismatches = addressMismatches.Take(64).ToArray(),
-                dataTypeMismatches = dataTypeMismatches.Take(64).ToArray(),
-                undeclaredPhysicalInPlc = undeclaredPhysicalInPlc.Take(64).ToArray(),
-                unusedInLogic = unusedInLogic.Take(64).ToArray(),
+                duplicateRows = duplicateRows.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                duplicateAddresses = duplicateAddresses.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                missingInPlcDeclarations = missingInPlc.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                addressMismatches = addressMismatches.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                dataTypeMismatches = dataTypeMismatches.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                undeclaredPhysicalInPlc = undeclaredPhysicalInPlc.Skip(input.Offset).Take(input.MaxItems).ToArray(),
+                unusedInLogic = unusedInLogic.Skip(input.Offset).Take(input.MaxItems).ToArray(),
                 brokenHmiBindings = brokenHmiAll
                     .Select(h => (object)new { h.HmiId, h.Screen, h.Control, h.Tag, h.ControllerSymbol, h.Status })
-                    .Take(64)
+                    .Skip(input.Offset).Take(input.MaxItems)
                     .ToArray(),
                 readOnly = true,
                 nativeCompileVerified = false
