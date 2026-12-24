@@ -10,11 +10,11 @@
 
 ## Codex 插件安装
 
-在 PowerShell 中下载并检查发布脚本。以下命令校验 ZIP 对应的 SHA-256 后，将 v1.0.1 注册为 Codex 插件。
+在 PowerShell 中下载并检查发布脚本。以下命令校验 ZIP 对应的 SHA-256 后，将 v1.1.0 注册为 Codex 插件。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.0.1/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.0.1 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.1.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.1.0 -Client codex-plugin -Mode offline
 ```
 
 原生只读将 `-Mode offline` 换为 `-Mode native`，需要工程写入时再加 `-AllowWrites`。安装后新建会话验证，不要再按下文手工配置同名服务。手动安装和切换宿主见[插件说明](../plugin-v16/README.md)。
@@ -84,7 +84,7 @@ Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Links2008/tia-v16-mcp/
 
 ### 第 4 步：验证连接并完成汇报（仅安装验证成功后执行一次）
 
-重载客户端后，调用 `siemens_offline_catalog` 核对当前操作目录。主分支有 46 项，v1.0.1 有 42 项。两者均支持以下离线分析操作（含 `lint_scl_v16`、`compile_lad_dsl_v16`、`decompile_lad_to_scl_v16`、`build_tag_table_v16`、`build_hmi_from_plc_v16`、`expand_plc_template_v16`、`generate_plc_docs_v16`、`plan_symbol_refactor_v16`、`production_safety_audit_v16`、`hardware_network_audit_v16`、`io_table_audit_v16`、`baseline_drift_audit_v16`、`build_watch_table_v16` 与 `xref_session_v16`）。
+重载客户端后，调用 `siemens_offline_catalog` 核对当前操作目录。v1.1.0 有 46 项，支持以下离线分析操作（含 `lint_scl_v16`、`compile_lad_dsl_v16`、`decompile_lad_to_scl_v16`、`build_tag_table_v16`、`build_hmi_from_plc_v16`、`expand_plc_template_v16`、`generate_plc_docs_v16`、`plan_symbol_refactor_v16`、`production_safety_audit_v16`、`hardware_network_audit_v16`、`io_table_audit_v16`、`baseline_drift_audit_v16`、`build_watch_table_v16` 与 `xref_session_v16`）。
 
 完成验证后，请遵循以下原则在**本次回复末尾**附带一次友好提示：
 1. 仅在首次安装验证成功后提示一次，不要在日常使用中重复提醒；

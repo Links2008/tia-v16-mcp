@@ -11,7 +11,7 @@
 
 让支持 MCP 的 AI 助手读懂西门子 S7-1200 / S7-1500 程序，核对电气点表与 WinCC 变量，并在隔离的博途 V16 工程副本上验证改动。仅面向 **TIA Portal V16 · Windows x64**。
 
-> **先看所用版本。** [v1.0.1 发布包](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.0.1) 提供 42 项离线操作。当前 `main` 源码提供 46 项，新增 Excel 读取、网络对比、采样回放和仿真结果核对。使用新功能请[从源码构建](#从源码构建)。AI 应先查询实际目录。
+> [v1.1.0 发布包](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.1.0) 提供 **46 项离线操作**，包含 Excel 读取、LAD 网络对比、采样回放和仿真结果核对。AI 应先查询已安装版本的操作目录。
 
 [选择任务](#选择任务) · [AI 调用指南](#ai-调用指南) · [安装](#安装) · [验证范围](#验证范围) · [中文手册](docs/v16/使用说明.md)
 
@@ -65,18 +65,18 @@
 
 需要 Windows x64 和 .NET Framework 4.8。原生模式另需本机 TIA Portal V16、Openness、相应用户组权限及工程所用选件。每个客户端只保留一套 `tia-v16` 注册。
 
-**安装已发布的 v1.0.1**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
+**安装已发布的 v1.1.0**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.0.1/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.0.1 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.1.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.1.0 -Client codex-plugin -Mode offline
 ```
 
 需要原生模式时，将最后一行的 `-Mode offline` 改为 `-Mode native`。仅在用户明确需要修改工程副本时追加 `-AllowWrites`。安装后新建会话，按上面的模式检查工具目录。
 
 其他客户端可将 `-Client codex-plugin` 换为 `-Client cursor`、`-Client claude-code`、`-Client claude-desktop`、`-Client antigravity` 或 `-Client codex`。传统 Codex 注册与插件安装二选一。
 
-[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.0.1/Siemens-V16-MCP-1.0.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.0.1/Siemens-V16-MCP-1.0.1-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
+[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
 
 ## 从源码构建
 
@@ -91,8 +91,8 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 
 ## 验证范围
 
-- **已有原生记录。** v1.0.1 使用 S7-1200 与 WinCC Basic 两份工程副本，核对 `CodexReadback`（`UInt`、`%MW80`）与已有 `BenchLink` 连接。修改后、重开后及独立解档后共编译六次，均为零错误、零警告。只覆盖这两份工程。
-- **本次新增功能。** 使用合成输入、自动化测试和 MCP 标准输入输出协议核验。采样回放读取已导出的数据。用例核对使用外部提供的观测值，无法证明仿真已执行。生成的代码、XML 和画面仍需在目标副本中编译并回读。
+- **博途 V16 实测。** S7-1200 与 WinCC Basic 工程副本已完成导入、编译、保存、重开和独立解档。集成工程回读 7 个符号变量，包含 4 个数组元素。原有 4 条画面外观警告保持不变。
+- **S7-PLCSIM V16 实测。** CPU 1511-1 PN 的编译和仿真下载均为零错误、零警告。3 个用例的 6 项输出全部符合预期，13 帧采样覆盖 4 种输入组合。[验收记录与实测输入](docs/v16/validation-1.1.0.md)
 - **现场边界。** 工程文件、编译和仿真结果都不能单独证明实际接线、通信、联锁时序或机器安全。
 
 [样例](scripts/fixtures/v16) · [原生验收清单](docs/v16/原生验收清单.md) · [梯形图模板范围](docs/v16/LAD支持范围.md) · [PLCSIM 样例记录](docs/v16/0.16.6验证记录.md)

@@ -107,7 +107,7 @@ namespace SiemensMCPServer.Extensions
             var ioTags = new List<(string Device, string Name, string Address, string DataType)>();
             var dbFields = new List<(string Device, string DbName, string Field, string DataType)>();
             var callEdges = new HashSet<(string Caller, string Callee)>();
-            var allDecls = new List<(string plc, string name, string address)>();
+            var allDecls = new List<(string plc, string name, string address, string dataType)>();
             var hmiInputs = new List<HmiResourceInput>();
 
             foreach (var res in parsedList)

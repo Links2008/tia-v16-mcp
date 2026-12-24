@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
@@ -99,7 +101,7 @@ namespace SiemensMCPServer.Extensions
             public bool IsSafety { get; set; }
             public HmiResourceInput? HmiInput { get; set; }
             public List<XrefRow> PlcRows { get; } = new List<XrefRow>();
-            public List<(string plc, string name, string address)> Declarations { get; } = new List<(string, string, string)>();
+            public List<(string plc, string name, string address, string dataType)> Declarations { get; } = new List<(string, string, string, string)>();
             public List<(string plc, string name, string address, string dataType)> TagDeclarations { get; } = new List<(string, string, string, string)>();
             public List<InterfaceMemberInfo> InterfaceMembers { get; } = new List<InterfaceMemberInfo>();
             public List<string> EdgeBitLocalSymbols { get; } = new List<string>();
@@ -362,7 +364,7 @@ namespace SiemensMCPServer.Extensions
                 {
                     string name = t.Element("Name")?.Value ?? "", addr = t.Element("LogicalAddress")?.Value ?? "";
                     string dataType = t.Element("DataTypeName")?.Value ?? "";
-                    parsed.Declarations.Add((r.DeviceId, name, addr));
+                    parsed.Declarations.Add((r.DeviceId, name, addr, dataType));
                     parsed.TagDeclarations.Add((r.DeviceId, name, addr, dataType));
                     if (new[] { "ExternalAccessible", "ExternalVisible" }.Any(k => string.Equals(t.Element(k)?.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase)))
                         parsed.HmiExcluded.Add(name);
@@ -424,7 +426,7 @@ namespace SiemensMCPServer.Extensions
                                 Remanence = Attr(child, "Remanence")
                             });
                         }
-                        if (globalDb) parsed.Declarations.Add((r.DeviceId, qualified, ""));
+                        if (globalDb) parsed.Declarations.Add((r.DeviceId, qualified, "", type));
                         if (type.StartsWith("\"", StringComparison.Ordinal) && type.EndsWith("\"", StringComparison.Ordinal))
                             Plc(type.Trim('"'), "typeUse", "Interface", "type", detail: qualified);
                         // 带 Version 属性的系统功能块实例（如 TON_TIME/Program_Alarm）不再展开其内部成员。
@@ -684,12 +686,38 @@ namespace SiemensMCPServer.Extensions
             return parsed;
         }
 
+        // Match the declared bounds without materializing every element of a large DB array.
+        internal static bool TryArrayType(string dataType, out int low, out int high, out string element)
+        {
+            var match = Regex.Match(dataType, @"\AArray\s*\[\s*(-?[0-9]+)\s*\.\.\s*(-?[0-9]+)\s*\]\s+of\s+([A-Za-z]+)\z",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
+            low = high = 0;
+            element = match.Groups[3].Value;
+            return match.Success &&
+                int.TryParse(match.Groups[1].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out low) &&
+                int.TryParse(match.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out high) && low <= high;
+        }
+
+        private static string ControllerField(string key)
+        {
+            // The generated link uses "DB".Field, while V16 can export DB.Field after import.
+            if (key.StartsWith("\"", StringComparison.Ordinal))
+            {
+                int end = key.IndexOf("\".", StringComparison.Ordinal);
+                if (end > 1 && key.IndexOf('"', 1) == end && key.IndexOf('"', end + 1) < 0 &&
+                    key.Substring(1, end - 1).IndexOf('.') < 0)
+                    return key.Substring(1, end - 1) + key.Substring(end + 1);
+            }
+            var parts = key.IndexOf("\".\"", StringComparison.Ordinal) >= 0 ? LadV16Impact.AddressParts("\"" + key + "\"") : null;
+            return parts == null ? key : string.Join(".", parts);
+        }
+
         /// <summary>
         /// 将全量 HMI 导出资源与 PLC 变量/DB 声明按显式连接映射联结为结构化绑定行。
         /// </summary>
         internal static List<XrefRow> ResolveHmiBindings(
             IEnumerable<HmiResourceInput> hmiResources,
-            IEnumerable<(string plc, string name, string address)> declarations,
+            IEnumerable<(string plc, string name, string address, string dataType)> declarations,
             IDictionary<string, string> mappings,
             ISet<string> gaps)
         {
@@ -704,22 +732,22 @@ namespace SiemensMCPServer.Extensions
         /// </summary>
         internal static List<XrefRow> ResolveHmiBindingsFromReport(
             HmiAnalysisReport? report,
-            IEnumerable<(string plc, string name, string address)> declarations,
+            IEnumerable<(string plc, string name, string address, string dataType)> declarations,
             IDictionary<string, string> mappings,
             ISet<string> gaps)
         {
             var result = new List<XrefRow>();
             if (report == null) return result;
             var tags = report.Tags.ToDictionary(t => t.Id);
-            var index = new Dictionary<string, List<string>>(Names);
+            var index = new Dictionary<string, List<(string name, string dataType)>>(Names);
             foreach (var d in declarations)
             {
                 foreach (string value in new[] { d.name, d.address }.Distinct(Names))
                 {
                     if (!Valid(value) || !Valid(d.name)) continue;
                     string id = d.plc + "\n" + value;
-                    if (!index.TryGetValue(id, out var hits)) index.Add(id, hits = new List<string>());
-                    if (hits.Count < 2) hits.Add(d.name);
+                    if (!index.TryGetValue(id, out var hits)) index.Add(id, hits = new List<(string, string)>());
+                    if (hits.Count < 2) hits.Add((d.name, d.dataType));
                 }
             }
             foreach (var d in report.Diagnostics) gaps.Add(d.ResourcePath + ":" + d.Code);
@@ -736,13 +764,28 @@ namespace SiemensMCPServer.Extensions
                     if (mappings.TryGetValue(t.HmiId + "\n" + t.Connection, out string mapped))
                     {
                         plcId = mapped;
-                        var parts = key.IndexOf("\".\"", StringComparison.Ordinal) >= 0 ? LadV16Impact.AddressParts("\"" + key + "\"") : null;
-                        string field = parts == null ? key : string.Join(".", parts);
+                        string field = ControllerField(key);
                         status = "unresolved";
                         if (Valid(field) && index.TryGetValue(mapped + "\n" + field, out var hits))
                         {
                             status = hits.Count == 1 ? "mapped" : "ambiguous";
-                            if (status == "mapped") symbol = hits[0];
+                            if (status == "mapped") symbol = hits[0].name;
+                        }
+                        else if (Valid(field) && field.EndsWith("]", StringComparison.Ordinal))
+                        {
+                            int open = field.LastIndexOf('[');
+                            if (open > 0 && int.TryParse(field.Substring(open + 1, field.Length - open - 2),
+                                NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int subscript) &&
+                                index.TryGetValue(mapped + "\n" + field.Substring(0, open), out var arrays))
+                            {
+                                if (arrays.Count > 1) status = "ambiguous";
+                                else if (TryArrayType(arrays[0].dataType, out int low, out int high, out _) &&
+                                    subscript >= low && subscript <= high)
+                                {
+                                    status = "mapped";
+                                    symbol = arrays[0].name + "[" + subscript.ToString(CultureInfo.InvariantCulture) + "]";
+                                }
+                            }
                         }
                     }
                     if (status != "mapped") gaps.Add(link.ResourcePath + ":" + status);
@@ -773,7 +816,7 @@ namespace SiemensMCPServer.Extensions
             }
             var sources = new HashSet<string>(Names);
             var hmi = new List<HmiResourceInput>();
-            var declarations = new List<(string plc, string name, string address)>();
+            var declarations = new List<(string plc, string name, string address, string dataType)>();
             var rows = new List<object>();
             var gaps = new HashSet<string>(Names);
             int count = 0, total = 0;

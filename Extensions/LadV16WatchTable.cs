@@ -127,6 +127,19 @@ namespace SiemensMCPServer.Extensions
             int nextId = 0;
             string NextId() => (nextId++).ToString("X", CultureInfo.InvariantCulture);
 
+            // V16 uses the same multilingual Comment composition on headings and tag rows.
+            XElement CommentObject(string text) => new XElement("ObjectList",
+                new XElement("MultilingualText",
+                    new XAttribute("ID", NextId()),
+                    new XAttribute("CompositionName", "Comment"),
+                    new XElement("ObjectList",
+                        new XElement("MultilingualTextItem",
+                            new XAttribute("ID", NextId()),
+                            new XAttribute("CompositionName", "Items"),
+                            new XElement("AttributeList",
+                                new XElement("Culture", resolvedCulture),
+                                new XElement("Text", text))))));
+
             var objectList = new XElement("ObjectList");
             int tagCount = 0, commentCount = 0;
 
@@ -141,11 +154,10 @@ namespace SiemensMCPServer.Extensions
                     string text = entry.Comment ?? "";
                     if (text.Length > 512) throw new ArgumentException("监控表注释行超过 512 字符。");
                     objectList.Add(new XElement(
-                        "SW.WatchAndForceTables.PlcWatchTableCommentEntry",
+                        "SW.WatchAndForceTables.PlcTableCommentEntry",
                         new XAttribute("ID", NextId()),
                         new XAttribute("CompositionName", "Entries"),
-                        new XElement("AttributeList",
-                            new XElement("Comment", text))));
+                        CommentObject(text)));
                     continue;
                 }
                 if (kind != "tag") throw new ArgumentException("监控表条目 kind 必须为 tag 或 comment。");
@@ -174,17 +186,7 @@ namespace SiemensMCPServer.Extensions
                 if (!string.IsNullOrWhiteSpace(entry.Comment))
                 {
                     if (entry.Comment.Length > 512) throw new ArgumentException("监控表条目注释超过 512 字符。");
-                    rowEl.Add(new XElement("ObjectList",
-                        new XElement("MultilingualText",
-                            new XAttribute("ID", NextId()),
-                            new XAttribute("CompositionName", "Comment"),
-                            new XElement("ObjectList",
-                                new XElement("MultilingualTextItem",
-                                    new XAttribute("ID", NextId()),
-                                    new XAttribute("CompositionName", "Items"),
-                                    new XElement("AttributeList",
-                                        new XElement("Culture", resolvedCulture),
-                                        new XElement("Text", entry.Comment)))))));
+                    rowEl.Add(CommentObject(entry.Comment));
                 }
                 objectList.Add(rowEl);
                 tagCount++;

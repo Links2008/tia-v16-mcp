@@ -28,6 +28,14 @@ def stage(root, version, archive=None):
         raise ValueError("Expected only the bundled MCP host and extension worker")
     if any(x.name.lower().startswith("siemens.engineering") for x in root.rglob("*")):
         raise ValueError("Siemens assemblies cannot be packaged")
+    # The archive keeps the V16 manual one level below its root, unlike docs/v16 in Git.
+    for name in ("field-workflows.md", "validation-1.1.0.md"):
+        page = root / "v16" / name
+        if page.is_file():
+            markdown = page.read_text("utf-8").replace("](../../scripts/", "](../scripts/")
+            for readme in ("README.md", "README.en.md"):
+                markdown = markdown.replace("](../../" + readme + ")", "](https://github.com/Links2008/tia-v16-mcp/blob/main/" + readme + ")")
+            page.write_text(markdown, encoding="utf-8")
     template = repo / "plugin-v16"
     for file in ("README.md", "Install-Plugin.ps1", "Start-LocalV16.ps1", "skills/tia-v16/SKILL.md"):
         (root / file).parent.mkdir(exist_ok=True, parents=True)

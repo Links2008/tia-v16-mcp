@@ -378,7 +378,7 @@ namespace SiemensMCPServer.Extensions
             // 按 (plcId, symbol) 隔离存储，避免多 PLC 同名变量互相覆写
             var plcDeclsBySymbol = new Dictionary<string, List<(string plc, string address, string dataType)>>(StringComparer.OrdinalIgnoreCase);
             var seenPlcDeclKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var allDeclsList = new List<(string plc, string name, string address)>();
+            var allDeclsList = new List<(string plc, string name, string address, string dataType)>();
             if (sheetBySymbol.Count == 0) throw new ArgumentException("No usable I/O rows.");
             var declarations = new List<(string plc, string name, string addr, string type, string path)>();
             var evidenceGaps = new HashSet<string>(StringComparer.Ordinal);

@@ -1,0 +1,64 @@
+{
+  "cases": [
+    {
+      "name": "All present",
+      "inputs": {
+        "i_Ready": true,
+        "i_Available": true
+      },
+      "settleCycles": 1,
+      "expect": {
+        "AllPresent": true,
+        "FirstMissing": 0
+      }
+    },
+    {
+      "name": "Missing Ready",
+      "inputs": {
+        "i_Ready": false,
+        "i_Available": true
+      },
+      "settleCycles": 1,
+      "expect": {
+        "AllPresent": false,
+        "FirstMissing": 1
+      }
+    },
+    {
+      "name": "Missing Available",
+      "inputs": {
+        "i_Ready": true,
+        "i_Available": false
+      },
+      "settleCycles": 1,
+      "expect": {
+        "AllPresent": false,
+        "FirstMissing": 2
+      }
+    }
+  ],
+  "expectedPlanSha256": "2d4384cd8de014e92f5ed74883b82bca3d202a32e72bceedb1b41279fb12b971",
+  "observations": [
+    {
+      "index": 1,
+      "actual": {
+        "AllPresent": true,
+        "FirstMissing": 0
+      }
+    },
+    {
+      "index": 2,
+      "actual": {
+        "AllPresent": false,
+        "FirstMissing": 1
+      }
+    },
+    {
+      "index": 3,
+      "actual": {
+        "AllPresent": false,
+        "FirstMissing": 2
+      }
+    }
+  ]
+}

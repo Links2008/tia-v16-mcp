@@ -193,11 +193,9 @@ namespace SiemensMCPServer.Extensions
                         if (!MatchesFilter(row.Symbol) || !CanExpose(res, row.Symbol)) continue;
                         if (input.ArrayIndices.TryGetValue(row.Symbol, out var indices))
                         {
-                            var type = Regex.Match(row.Detail, @"\AArray\s*\[\s*(-?\d+)\s*\.\.\s*(-?\d+)\s*\]\s+of\s+([A-Za-z]+)\z",
-                                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200));
-                            if (!type.Success || !int.TryParse(type.Groups[1].Value, out int low) ||
-                                !int.TryParse(type.Groups[2].Value, out int high) || indices.Any(i => i < low || i > high) ||
-                                !TryMapHmiType(type.Groups[3].Value, out var mapped, out int bytes) ||
+                            if (!LadV16CrossReferences.TryArrayType(row.Detail, out int low, out int high, out string element) ||
+                                indices.Any(i => i < low || i > high) ||
+                                !TryMapHmiType(element, out var mapped, out int bytes) ||
                                 mapped == "String" || mapped == "WString" || input.AddressAccessMode != "Symbolic")
                                 throw new ArgumentException("Unsupported DB array or invalid index: " + row.Symbol);
                             pendingArrays.Remove(row.Symbol);
@@ -206,7 +204,7 @@ namespace SiemensMCPServer.Extensions
                                 string symbol = row.Symbol + "[" + index.ToString(CultureInfo.InvariantCulture) + "]";
                                 candidates.Add(new HmiTagCandidate {
                                     HmiName = MakeUniqueHmiName(input.NamePrefix + symbol.TrimEnd(']'), seenHmiNames),
-                                    ControllerSymbol = FormatQuotedControllerTag(symbol), PlcDataType = type.Groups[3].Value,
+                                    ControllerSymbol = FormatQuotedControllerTag(symbol), PlcDataType = element,
                                     HmiDataType = mapped, ByteLength = bytes });
                             }
                             continue;

@@ -350,7 +350,7 @@ namespace SiemensMCPServer.Extensions
             var blockers = new List<object>();
             var warnings = new List<object>();
             var allPlcRows = new List<LadV16CrossReferences.XrefRow>();
-            var allDecls = new List<(string plc, string name, string address)>();
+            var allDecls = new List<(string plc, string name, string address, string dataType)>();
             var hmiInputs = new List<HmiResourceInput>();
             var allParsedXml = new List<LadV16CrossReferences.ParsedResource>();
             var plainSclResources = new List<LadV16CrossReferences.Resource>();

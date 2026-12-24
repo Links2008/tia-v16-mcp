@@ -6,7 +6,7 @@ description: 使用博途 V16 MCP 分析或生成西门子 PLC 的 LAD、FBD、S
 先检查当前插件实际提供的工具，保持同一 MCP 会话。不要自行切换权限、启动第二个后端或下载到控制器。
 
 - 离线模式先调用 `siemens_offline_catalog`，使用 `siemens_offline_describe` 获取操作的输入格式。调用 `siemens_offline_analyze` 时把输入对象序列化一次，作为 `input` 字符串传入。只处理用户提供的内容。说明候选文件、未解析的引用、缺失网络及尚未原生编译的项目。
-- 以当前目录为准。点表按 PLC 和版本分组，Excel 使用 `read_io_workbook_v16`，保留行号并收集所有页。核对 `io_table_audit_v16` 的 `verdict`、`coverage`、`counts` 和 `page`，不能只看 `consistent`。同名冲突先核对输入版本。HMI 检查 `candidateAvailable` 与 `skipPage`，不要导入没有候选内容的结果。
+- 以当前目录为准。点表按 PLC 和版本分组，Excel 使用 `read_io_workbook_v16`，保留行号并收集所有页。核对 `io_table_audit_v16` 的 `verdict`、`coverage`、`counts` 和 `page`，不能只看 `consistent`。同名冲突先核对输入版本。HMI 检查 `candidateAvailable` 与 `skipPage`，不要导入没有候选内容的结果。核对目标工程已启用的 culture。符号变量和数组元素需要能解析 PLC 符号的集成连接，独立屏只有已核实的绝对地址时可选 Absolute，禁止猜测 DB 偏移。
 - 比较同名块用 `compare_lad_networks_v16`，按网络位置对照，另查接口变化。用 `replay_lad_trace_v16` 解释导出的布尔采样，缺值保持未知。用 `verify_plcsim_cases_v16` 比对独立观测，禁止把期望值当作实测值。以上操作不证明已运行仿真或现场设备。
 - 原生模式先调用 `siemens_list_workflows`，根据当前任务选择 PLC、HMI、工程文本或库指引。用返回的版本和 SHA-256 调用 `siemens_read_workflow` 及相关参考资料。只操作用户指定的工程和对象，先确认路径、设备、离线状态和已有授权。
 - 写入前保留原件，在隔离副本中预览，核对影响范围与指纹。不要更改安全对象、绕过保护或重复执行状态未明的写入。编译、保存和重开回读分开核对。静态分析和编译成功不能证明实际设备行为。

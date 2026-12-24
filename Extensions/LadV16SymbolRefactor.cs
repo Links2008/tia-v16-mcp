@@ -111,7 +111,7 @@ namespace SiemensMCPServer.Extensions
                     mapDict[m.HmiId + "\n" + m.Connection] = m.PlcId;
             }
 
-            var allDecls = new List<(string plc, string name, string address)>();
+            var allDecls = new List<(string plc, string name, string address, string dataType)>();
             var hmiInputs = new List<HmiResourceInput>();
             var declaredSymbols = new HashSet<string>(Names);
             var proposedSymbols = new HashSet<string>(Names);

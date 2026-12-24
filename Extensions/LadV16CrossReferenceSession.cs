@@ -679,7 +679,7 @@ namespace SiemensMCPServer.Extensions
 
             var view = new CompiledView { Revision = session.Revision };
             var hmiInputs = new List<HmiResourceInput>();
-            var declarations = new List<(string plc, string name, string address)>();
+            var declarations = new List<(string plc, string name, string address, string dataType)>();
 
             foreach (var res in session.Resources.Values)
             {

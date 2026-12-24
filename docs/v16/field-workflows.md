@@ -2,7 +2,7 @@
 
 [中文首页](../../README.md) · [English](../../README.en.md) · [合成样例 / Fixtures](../../scripts/fixtures/v16)
 
-这些是主分支的离线操作。先调用 `siemens_offline_catalog` 查操作，再用 `siemens_offline_describe` 取参数。下列 JSON 是解码后的对象。调用 `siemens_offline_analyze` 时将对象序列化一次，放入 `input`。
+这些离线操作已随 [v1.1.0](validation-1.1.0.md) 发布。先调用 `siemens_offline_catalog` 查操作，再用 `siemens_offline_describe` 取参数。下列 JSON 是解码后的对象。调用 `siemens_offline_analyze` 时将对象序列化一次，放入 `input`。
 
 These operations run on supplied data. Discover them in the installed catalog. Examples below show the decoded object. Serialize it once into the `input` string. Never transmit customer files outside the authorized environment.
 
@@ -30,6 +30,10 @@ Keep the workbook unchanged. Collect `tags` and corresponding `sourceRows` while
 | `verdict=incomplete` | No counted discrepancy, but key evidence is missing. Check `coverage` and limitations. |
 | `verdict=matched_supplied_evidence` | Supplied evidence matched the checks performed. This cannot establish complete coverage of a project or deployed controller. |
 | `unusedInLogic` | `not_checked` means program evidence was absent. `undeclared` means a declaration is missing. `no_reference_in_supplied_files` is limited to the analyzed files. None of these permits automatic deletion. |
+
+**导入前核对工程语言和连接。** 用目标工程已启用的 `culture`。集成连接可按符号访问 PLC 变量和指定的 DB 数组元素。只有独立连接名时，先检查它能否解析目标 PLC 符号。仅有绝对地址的独立屏样例使用 `addressAccessMode="Absolute"`，不要直接套用到优化 DB。
+
+Use an enabled project language for `culture`. Check that a symbolic connection resolves the target PLC. A connection name alone does not establish symbol access. The standalone Basic check used absolute PLC addresses. Do not infer absolute offsets for optimized DBs.
 
 ## 2. 交接与改动 / Handover and change review
 

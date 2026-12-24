@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using SiemensMCPServer;
 using SiemensMCPServer.Extensions;
 using SiemensMCPServer.Offline;
@@ -76,6 +77,34 @@ public sealed class LadV16FieldReviewTests
         Assert.Equal(10, skipped.GetProperty("skippedUnsupported").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData("Line.Station[0]", "P1", 0)]
+    [InlineData("\"Line\".Station[3]", "P1", 0)]
+    [InlineData("Line.Station[4]", "P1", 1)]
+    [InlineData("Line.Station[-1]", "P1", 1)]
+    [InlineData("Line.Station[0]", "P2", 1)]
+    [InlineData("Line.Scalar[0]", "P1", 1)]
+    public void PanelArrayBindingRequiresMappedDeviceAndInRangeIndex(string symbol, string device, int broken)
+    {
+        const string db = "<Document><Engineering version='V16'/><SW.Blocks.GlobalDB ID='0'><AttributeList><Name>Line</Name><Interface>" +
+            "<Sections xmlns='http://www.siemens.com/automation/Openness/SW/Interface/v4'><Section Name='Static'>" +
+            "<Member Name='Station' Datatype='Array[0..3] of Int'/><Member Name='Scalar' Datatype='Int'/>" +
+            "</Section></Sections></Interface></AttributeList></SW.Blocks.GlobalDB></Document>";
+        string table = "<Document><Engineering version='V16'/><Hmi.Tag.TagTable ID='0'><AttributeList><Name>Tags</Name></AttributeList>" +
+            "<ObjectList><Hmi.Tag.Tag ID='1' CompositionName='Tags'><AttributeList><Name>Value</Name><AddressAccessMode>Symbolic</AddressAccessMode></AttributeList>" +
+            "<LinkList><Connection TargetID='@OpenLink'><Name>Link</Name></Connection><ControllerTag TargetID='@OpenLink'><Name>" + symbol +
+            "</Name></ControllerTag><DataType TargetID='@OpenLink'><Name>Int</Name></DataType><HmiDataType TargetID='@OpenLink'><Name>Int</Name></HmiDataType></LinkList>" +
+            "</Hmi.Tag.Tag></ObjectList></Hmi.Tag.TagTable></Document>";
+        var result = Run("io_table_audit_v16", new
+        {
+            ioCsv = Csv, mappings = new[] { new { hmiId = "Panel", connection = "Link", plcId = device } },
+            resources = new[] { Tags(), Resource("P1", "db.xml", db), Resource("Panel", "tags.xml", table),
+                Resource("Panel", "screen.xml", HmiReferenceFixture.Screen("Value").Replace("<Document>", "<Document><Engineering version='V16'/>")) }
+        });
+        Assert.Equal("supplied", result.GetProperty("coverage").GetProperty("hmi").GetString());
+        Assert.Equal(broken, result.GetProperty("counts").GetProperty("brokenHmiBindings").GetInt32());
+    }
+
     [Fact] public void NetworkComparisonAndHandoverIncludeSourceEvidence()
     {
         var beforeXml = LadV16Tests.Sample();
@@ -106,6 +135,26 @@ public sealed class LadV16FieldReviewTests
         Assert.Equal("active", frames[2].GetProperty("diagnostic").GetProperty("status").GetString());
         Assert.Throws<ArgumentException>(() => Replay("timeMs,command,motor\n1,1,0\n1,0,0"));
         Assert.Throws<ArgumentException>(() => Replay("timeMs,command,motor\n1,2,0"));
+    }
+
+    [Fact] public void V16WatchTableUsesNativeMultilingualCommentRows()
+    {
+        var monitor = Run("expand_plc_template_v16", new { pattern = "permissive_monitor", blockName = "FB_ConditionReport", conditions = new[] { "Ready", "Available" } });
+        var xml = XDocument.Parse(monitor.GetProperty("bench").GetProperty("watchTableXml").GetString()!);
+        var heading = Assert.Single(xml.Descendants("SW.WatchAndForceTables.PlcTableCommentEntry"));
+        Assert.Equal("Entries", (string?)heading.Attribute("CompositionName"));
+        Assert.Null(heading.Element("AttributeList"));
+        Assert.Equal(6, xml.Descendants("SW.WatchAndForceTables.PlcWatchTableEntry").Count());
+        foreach (var row in xml.Descendants().Where(e => (string?)e.Attribute("CompositionName") == "Entries"))
+        {
+            var comment = row.Element("ObjectList")!.Element("MultilingualText")!;
+            Assert.Equal("Comment", (string?)comment.Attribute("CompositionName"));
+            var text = comment.Element("ObjectList")!.Element("MultilingualTextItem")!.Element("AttributeList")!;
+            Assert.Equal("zh-CN", text.Element("Culture")!.Value);
+            Assert.False(string.IsNullOrEmpty(text.Element("Text")!.Value));
+        }
+        var ids = xml.Descendants().Attributes("ID").Select(x => x.Value).ToArray();
+        Assert.Equal(ids.Length, ids.Distinct().Count());
     }
 
     [Fact] public void MonitorEmitsCasesAndVerificationRequiresEveryObservation()

@@ -2,7 +2,7 @@
     [ValidateSet('Combined', 'Native')][string]$Mode = 'Combined',
     [string]$Destination = '', [string]$Dotnet = 'dotnet',
     [string]$Python = 'python', [string]$InstallRoot = '',
-    [string]$PluginVersion = '1.0.1', [string]$PluginZip = ''
+    [string]$PluginVersion = '1.1.0', [string]$PluginZip = ''
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -41,6 +41,8 @@ $extras = New-Item -ItemType Directory -Path (Join-Path $Destination 'scripts')
 Copy-Item -LiteralPath "$scripts\v16_bridge.py","$scripts\test_v16_bridge.py" -Destination $extras.FullName
 $fixtures = New-Item -ItemType Directory -Path (Join-Path $extras.FullName 'fixtures\v16')
 Copy-Item -LiteralPath "$scripts\fixtures\v16\crossrefs" -Destination $fixtures.FullName -Recurse
+Copy-Item -LiteralPath "$scripts\fixtures\v16\field" -Destination $fixtures.FullName -Recurse
+Copy-Item -LiteralPath "$scripts\fixtures\v16\Logic_LAD.xml","$scripts\fixtures\v16\replay.json" -Destination $fixtures.FullName
 Copy-Item -LiteralPath "$scripts\verify_v16_plcsim.py","$scripts\v16_simulation_fixture.ps1" -Destination $extras.FullName
 Copy-Item -LiteralPath "$scripts\fixtures\v16\simulation" -Destination $fixtures.FullName -Recurse
 $isCombined = ($Mode -eq 'Combined')

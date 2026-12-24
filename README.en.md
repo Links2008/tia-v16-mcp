@@ -11,7 +11,7 @@
 
 Use an MCP client to inspect Siemens S7-1200 and S7-1500 logic, reconcile electrical I/O lists with WinCC tags, and verify changes on an isolated TIA Portal project copy. This project targets **TIA Portal V16 on Windows x64**.
 
-> **Check your build.** The [v1.0.1 release](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.0.1) exposes 42 offline operations. The current `main` branch exposes 46, adding Excel ingestion, network comparison, sample replay and simulation result checks. [Build from source](#build-from-source) for these additions. Agents should discover the installed catalog first.
+> [v1.1.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.1.0) ships **46 offline operations**, including Excel ingestion, LAD network comparison, trace replay and simulation result checks. Agents should discover the installed catalog first.
 
 [Choose a task](#choose-a-task) · [Agent guide](#agent-guide) · [Install](#install) · [Validation](#validation) · [Chinese manual](docs/v16/使用说明.md)
 
@@ -65,18 +65,18 @@ Each offline call accepts up to 4 MiB of decoded input and returns up to 1 MiB. 
 
 Requires Windows x64 and .NET Framework 4.8. Native mode also requires local TIA Portal V16, Openness, group membership and the project's optional components. Keep one `tia-v16` registration per client.
 
-**Install the published v1.0.1 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
+**Install the published v1.1.0 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.0.1/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.0.1 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.1.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.1.0 -Client codex-plugin -Mode offline
 ```
 
 For native mode, change `-Mode offline` to `-Mode native` on the last line. Append `-AllowWrites` only for explicitly authorized edits on a project copy. Open a fresh client session and check the available tools.
 
 For other clients, replace `-Client codex-plugin` with `-Client cursor`, `-Client claude-code`, `-Client claude-desktop`, `-Client antigravity` or `-Client codex`. Choose either the plugin or traditional Codex registration.
 
-[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.0.1/Siemens-V16-MCP-1.0.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.0.1/Siemens-V16-MCP-1.0.1-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
+[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.1.0/Siemens-V16-MCP-1.1.0-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
 
 ## Build from source
 
@@ -91,8 +91,8 @@ Run `Install-Plugin.ps1` from the new directory. A source build may show the sam
 
 ## Validation
 
-- **Existing native evidence.** The v1.0.1 test used separate S7-1200 and WinCC Basic project copies, one `CodexReadback` tag (`UInt`, `%MW80`) and an existing `BenchLink` connection. Six compiles across editing, reopening and independent archive restoration reported zero errors and warnings. This evidence covers those copies only.
-- **New features on main.** Tests use synthetic inputs, automated checks and MCP over stdio. Replay reads exports. Case verification compares supplied observations and cannot attest that a simulator ran. Compile and read back generated code, XML and screens in a target project copy.
+- **Native V16 checks.** S7-1200 and WinCC Basic copies passed import, compile, save, reopen and archive retrieval. Seven symbolic tags including four array elements survived readback. The integrated example retained its four pre-existing screen appearance warnings.
+- **S7-PLCSIM V16.** The CPU 1511-1 PN compiled and loaded into the simulator with zero errors or warnings. All six outputs across three cases matched. Thirteen observations covered all four input combinations. [Validation record and captured inputs](docs/v16/validation-1.1.0.md)
 - **Field limits.** Project data, compilation and simulation alone cannot establish physical wiring, communications, interlock timing or machine safety.
 
 [Fixtures](scripts/fixtures/v16) · [Native checklist](docs/v16/原生验收清单.md) · [LAD template coverage](docs/v16/LAD支持范围.md) · [PLCSIM sample record](docs/v16/0.16.6验证记录.md)
