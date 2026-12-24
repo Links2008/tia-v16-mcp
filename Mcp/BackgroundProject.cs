@@ -101,6 +101,8 @@ namespace SiemensMCPServer.Mcp
                         positionNumber = item.PositionNumber,
                         classification = item.Classification.ToString(),
 #if V16_COMBINED
+                        failSafeActivation = item.Classification.ToString() == "CPU" &&
+                            bool.TryParse(TryAttr(item, "Failsafe_FCapabilityActivated"), out var enabled) ? (bool?)enabled : null,
                         cpu = item.Classification.ToString() == "CPU"
                             ? SiemensMCPServer.Extensions.LadV16Cpu.Identify(item.TypeIdentifier ?? "", TryAttr(item, "TypeName") ?? "") : null,
 #endif

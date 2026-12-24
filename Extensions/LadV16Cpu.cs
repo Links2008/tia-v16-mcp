@@ -10,7 +10,7 @@ using System.Xml.Linq;
 namespace SiemensMCPServer.Extensions
 {
     // A project CPU is identified by its complete TIA TypeIdentifier, never by the station name.
-    internal static class LadV16Cpu
+    internal static partial class LadV16Cpu
     {
         private sealed class Model
         {
@@ -38,6 +38,7 @@ namespace SiemensMCPServer.Extensions
 
         private const string Scope = "Local V16 catalog snapshot. Bench results only cover the selected test program and exact firmware. No physical PLC, safety or technology validation.";
         private static readonly string[] Generators = { "build_lad_v16", "edit_lad_v16", "compile_lad_dsl_v16", "expand_plc_template_v16", "build_tag_table_v16", "lint_scl_v16" };
+        internal static bool IsFailsafe(string id) => ById.TryGetValue(id, out var model) && model.Engineering == "failsafe";
         internal static bool IsGenerator(string operation) => Generators.Contains(operation, StringComparer.Ordinal);
 
         internal static object CatalogSchema() => new
@@ -101,7 +102,7 @@ namespace SiemensMCPServer.Extensions
                     (m.Name.Replace(" ", "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
                     m.Order.Replace(" ", "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0))
                 .Select(m => new { family = m.Family, model = m.Name, orderNumber = m.Order, firmwareOptions = m.Versions,
-                    selectedTypeIdentifier = m.Id(m.Tested), markerBytes = m.MarkerCapacity,
+                    selectedTypeIdentifier = m.Id(m.Tested), markerBytes = m.MarkerCapacity, capabilities = Capabilities(m, true),
                     engineering = m.Engineering, simulation = m.Simulation, simulationProfile = m.SimulationProfile }).ToArray();
             return ExtensionWire.Json(new { count = items.Length, items, scope = Scope });
         }
@@ -121,7 +122,7 @@ namespace SiemensMCPServer.Extensions
             bool is1200 = m.Family == "S7-1200";
             return new { recognized = true, typeIdentifier = m.Id(version), configuredName, model = m.Name,
                 orderNumber = m.Order, family = m.Family, firmware = version, firmwareOptions = m.Versions,
-                markerBytes = MarkerBytes(m, version),
+                markerBytes = MarkerBytes(m, version), capabilities = Capabilities(m, exact),
                 excludedLanguages = is1200 ? new[] { "STL", "AWL", "GRAPH" } : Array.Empty<string>(),
                 excludedTypes = is1200 ? WideTypes.Concat(Legacy1200(m, version) ? new[] { "WChar", "WString" } : Array.Empty<string>())
                     .OrderBy(t => t, StringComparer.Ordinal).ToArray() : Array.Empty<string>(),
@@ -156,11 +157,11 @@ namespace SiemensMCPServer.Extensions
             private readonly bool basic, legacy;
             private readonly int? markerBytes;
             internal readonly string Id;
-            internal Review(string id)
+            internal Review(string id, bool ordinaryAnalysis = false)
             {
                 Id = id;
                 if (!ById.TryGetValue(id, out var model)) { Issues.Add("unknown_cpu_or_firmware"); return; }
-                if (model.Engineering != "passed") Issues.Add("outside_standard_scope:" + model.Engineering);
+                if (model.Engineering != "passed" && !(ordinaryAnalysis && model.Engineering == "failsafe")) Issues.Add("outside_standard_scope:" + model.Engineering);
                 basic = model.Family == "S7-1200";
                 var version = id.Substring(id.LastIndexOf('/') + 1).ToUpperInvariant();
                 markerBytes = MarkerBytes(model, version);
@@ -205,7 +206,8 @@ namespace SiemensMCPServer.Extensions
                 foreach (var token in LadV16SclLinter.CpuTokens(code))
                     if (token.StartsWith("%", StringComparison.Ordinal)) Address(token); else Type(token);
             }
-            internal void Xml(string text)
+            internal void Xml(string text) => XmlDocument(ParseXml(text));
+            internal static XDocument ParseXml(string text)
             {
                 using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings {
                     DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024
@@ -213,7 +215,7 @@ namespace SiemensMCPServer.Extensions
                 XDocument document;
                 try { document = XDocument.Load(reader); }
                 catch (XmlException ex) { throw new ArgumentException("Invalid PLC XML.", ex); }
-                XmlDocument(document);
+                return document;
             }
             internal void XmlDocument(XDocument document)
             {

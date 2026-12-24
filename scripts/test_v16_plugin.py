@@ -45,7 +45,7 @@ def check_status(transport, env, writes):
             send(1, "initialize", protocolVersion="2025-11-25", capabilities={},
                  clientInfo=dict(name="v16-plugin-test", version="1"))
             send(0, "notifications/initialized")
-            assert len(send(2, "tools/list")["tools"]) == 82
+            assert len(send(2, "tools/list")["tools"]) == 83
             for seq, tool in enumerate(("tia_list_versions", "tia_get_status"), 3):
                 result = send(seq, "tools/call", name=tool, arguments={})
                 assert not result.get("isError"), result

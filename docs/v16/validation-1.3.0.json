@@ -1,0 +1,3307 @@
+{
+  "version": "1.3.0",
+  "date": "2026-12-24",
+  "environment": "TIA Portal V16, S7-PLCSIM V16, Windows x64, Codex native PowerShell 1.3.0-local.3-write-ps",
+  "scope": "Isolated sample projects only. No simulation of original legacy CPUs or F stations. No safety, hardware, timing, I/O or communication equivalence.",
+  "legacyStationCompiles": 21,
+  "logicOnlyRuns": 21,
+  "distinctLogicTargets": 12,
+  "casesPerRun": 4,
+  "outputChecks": 168,
+  "fStations": 28,
+  "fOrdinaryBlockCompiles": 56,
+  "fStationCompilesBlocked": 28,
+  "fSimulationRuns": 0,
+  "items": [
+    {
+      "model": "CPU 1513pro F-2 PN",
+      "orderNumber": "6ES7 513-2GL00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 513-2GL00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1516pro F-2 PN",
+      "orderNumber": "6ES7 516-2GN00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 516-2GN00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1211C DC/DC/DC",
+      "orderNumber": "6ES7 211-1AD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1AD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1AE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13040,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13040"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "6046"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13040"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "5963"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:02:06.4175719Z",
+          "2026-12-24T13:02:08.7877061Z"
+        ],
+        "independentUiTicks": [
+          15672,
+          2968
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1211C DC/DC/DC",
+      "orderNumber": "6ES7 211-1AE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1AE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1AE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13041,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13041"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "10634"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13041"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "9035"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:12:43.7572981Z",
+          "2026-12-24T13:12:46.3357271Z"
+        ],
+        "independentUiTicks": [
+          18565,
+          6716
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1211C AC/DC/Rly",
+      "orderNumber": "6ES7 211-1BD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1BD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1BE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13042,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13042"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "8814"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13042"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "6802"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:02:50.3894461Z",
+          "2026-12-24T13:02:55.6474236Z"
+        ],
+        "independentUiTicks": [
+          11348,
+          2788
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1211C AC/DC/Rly",
+      "orderNumber": "6ES7 211-1BE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1BE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1BE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13043,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13043"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "13807"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13043"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "16120"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:13:12.0973858Z",
+          "2026-12-24T13:13:14.6275098Z"
+        ],
+        "independentUiTicks": [
+          8174,
+          14298
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1211C DC/DC/Rly",
+      "orderNumber": "6ES7 211-1HD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1HD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1HE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13044,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13044"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "14135"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13044"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "268"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:03:32.5762752Z",
+          "2026-12-24T13:03:36.1006948Z"
+        ],
+        "independentUiTicks": [
+          1557,
+          10739
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1211C DC/DC/Rly",
+      "orderNumber": "6ES7 211-1HE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 211-1HE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 211-1HE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13045,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13045"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "19695"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13045"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "19330"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:13:37.946014Z",
+          "2026-12-24T13:13:40.069665Z"
+        ],
+        "independentUiTicks": [
+          11738,
+          18248
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C DC/DC/DC",
+      "orderNumber": "6ES7 212-1AD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1AD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1AE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13046,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13046"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "6061"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13046"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "16367"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:04:08.4660045Z",
+          "2026-12-24T13:04:12.2881396Z"
+        ],
+        "independentUiTicks": [
+          14090,
+          3906
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C DC/DC/DC",
+      "orderNumber": "6ES7 212-1AE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1AE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1AE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13047,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13047"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "4146"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13047"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "11077"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:13:59.2654014Z",
+          "2026-12-24T13:14:03.2717114Z"
+        ],
+        "independentUiTicks": [
+          459,
+          5221
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C AC/DC/Rly",
+      "orderNumber": "6ES7 212-1BD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1BD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1BE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13048,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13048"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "145"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13048"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "364"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:04:45.5570323Z",
+          "2026-12-24T13:04:52.367975Z"
+        ],
+        "independentUiTicks": [
+          11951,
+          19965
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C AC/DC/Rly",
+      "orderNumber": "6ES7 212-1BE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1BE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1BE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13049,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13049"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "8938"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13049"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "7949"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:14:24.3820951Z",
+          "2026-12-24T13:14:26.5747243Z"
+        ],
+        "independentUiTicks": [
+          906,
+          8031
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C DC/DC/Rly",
+      "orderNumber": "6ES7 212-1HD30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1HD30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1HE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13050,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13050"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "16569"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13050"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "15463"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:05:17.5826116Z",
+          "2026-12-24T13:05:19.7222936Z"
+        ],
+        "independentUiTicks": [
+          15850,
+          2453
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212C DC/DC/Rly",
+      "orderNumber": "6ES7 212-1HE31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1HE31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 212-1HE40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13051,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13051"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "10090"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13051"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "2624"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:14:48.1844044Z",
+          "2026-12-24T13:14:52.0013392Z"
+        ],
+        "independentUiTicks": [
+          3359,
+          10081
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C DC/DC/DC",
+      "orderNumber": "6ES7 214-1AE30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1AE30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1AG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13052,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13052"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "10707"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13052"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "9910"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:05:41.2780822Z",
+          "2026-12-24T13:05:43.5986435Z"
+        ],
+        "independentUiTicks": [
+          5763,
+          11368
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C DC/DC/DC",
+      "orderNumber": "6ES7 214-1AG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1AG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1AG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13053,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13053"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "8568"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13053"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "8522"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:15:13.937493Z",
+          "2026-12-24T13:15:16.3843084Z"
+        ],
+        "independentUiTicks": [
+          4960,
+          11529
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C AC/DC/Rly",
+      "orderNumber": "6ES7 214-1BE30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1BE30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1BG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13054,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13054"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "15667"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13054"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "1606"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:06:08.3728146Z",
+          "2026-12-24T13:06:11.8544493Z"
+        ],
+        "independentUiTicks": [
+          5992,
+          13489
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C AC/DC/Rly",
+      "orderNumber": "6ES7 214-1BG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1BG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1BG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13055,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13055"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "10588"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13055"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "13649"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:15:36.9771879Z",
+          "2026-12-24T13:15:40.0571087Z"
+        ],
+        "independentUiTicks": [
+          2505,
+          9056
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C DC/DC/Rly",
+      "orderNumber": "6ES7 214-1HE30-0XB0",
+      "firmware": "V2.2",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1HE30-0XB0/V2.2",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1HG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13056,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13056"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "9117"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13056"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "13947"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:06:46.7352439Z",
+          "2026-12-24T13:06:53.3519096Z"
+        ],
+        "independentUiTicks": [
+          13336,
+          1673
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1214C DC/DC/Rly",
+      "orderNumber": "6ES7 214-1HG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1HG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 214-1HG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13057,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13057"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "2059"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13057"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "1537"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:15:59.4145698Z",
+          "2026-12-24T13:16:01.727628Z"
+        ],
+        "independentUiTicks": [
+          17504,
+          3178
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1215C DC/DC/DC",
+      "orderNumber": "6ES7 215-1AG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 215-1AG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 215-1AG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13058,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13058"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "795"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13058"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "12725"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:07:36.2211765Z",
+          "2026-12-24T13:07:41.3989858Z"
+        ],
+        "independentUiTicks": [
+          13521,
+          7199
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1215C AC/DC/Rly",
+      "orderNumber": "6ES7 215-1BG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 215-1BG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 215-1BG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13059,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13059"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "6217"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13059"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "6435"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:08:15.4703066Z",
+          "2026-12-24T13:08:17.772413Z"
+        ],
+        "independentUiTicks": [
+          16042,
+          4146
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1215C DC/DC/Rly",
+      "orderNumber": "6ES7 215-1HG31-0XB0",
+      "firmware": "V3.0",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 215-1HG31-0XB0/V3.0",
+      "route": "logic_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "stationCompile": "passed",
+      "stationErrors": 0,
+      "stationWarnings": 0,
+      "logicOnly": {
+        "typeIdentifier": "OrderNumber:6ES7 215-1HG40-0XB0/V4.4",
+        "profile": "S7-1200",
+        "compileErrors": 0,
+        "compileWarnings": 0,
+        "downloadErrors": 0,
+        "downloadWarnings": 0,
+        "runIndicated": true,
+        "expectedCode": 13060,
+        "observations": [
+          {
+            "BenchCode": [
+              "%MW110",
+              "13060"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "1980"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          },
+          {
+            "BenchCode": [
+              "%MW110",
+              "13060"
+            ],
+            "BenchTick": [
+              "%MW112",
+              "2631"
+            ],
+            "BenchPass": [
+              "%M114.0",
+              "TRUE"
+            ],
+            "Bench00": [
+              "%M114.1",
+              "FALSE"
+            ],
+            "Bench01": [
+              "%M114.2",
+              "FALSE"
+            ],
+            "Bench10": [
+              "%M114.3",
+              "FALSE"
+            ],
+            "Bench11": [
+              "%M114.4",
+              "TRUE"
+            ]
+          }
+        ],
+        "capturedUtc": [
+          "2026-12-24T13:08:38.6829774Z",
+          "2026-12-24T13:08:41.1237462Z"
+        ],
+        "independentUiTicks": [
+          18829,
+          5085
+        ],
+        "truthTable": "0001",
+        "outputChecks": 8
+      }
+    },
+    {
+      "model": "CPU 1212FC DC/DC/DC",
+      "orderNumber": "6ES7 212-1AF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1AF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1212FC DC/DC/RLY",
+      "orderNumber": "6ES7 212-1HF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 212-1HF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1214FC DC/DC/DC",
+      "orderNumber": "6ES7 214-1AF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1AF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1214FC DC/DC/RLY",
+      "orderNumber": "6ES7 214-1HF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 214-1HF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1215FC DC/DC/DC",
+      "orderNumber": "6ES7 215-1AF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 215-1AF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1215FC DC/DC/RLY",
+      "orderNumber": "6ES7 215-1HF40-0XB0",
+      "firmware": "V4.4",
+      "family": "S7-1200",
+      "typeIdentifier": "OrderNumber:6ES7 215-1HF40-0XB0/V4.4",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1511F-1 PN",
+      "orderNumber": "6ES7 511-1FK00-0AB0",
+      "firmware": "V1.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 511-1FK00-0AB0/V1.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1511F-1 PN",
+      "orderNumber": "6ES7 511-1FK01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 511-1FK01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1511F-1 PN",
+      "orderNumber": "6ES7 511-1FK02-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 511-1FK02-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1511TF-1 PN",
+      "orderNumber": "6ES7 511-1UK01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 511-1UK01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1513F-1 PN",
+      "orderNumber": "6ES7 513-1FL00-0AB0",
+      "firmware": "V1.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 513-1FL00-0AB0/V1.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1513F-1 PN",
+      "orderNumber": "6ES7 513-1FL01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 513-1FL01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1513F-1 PN",
+      "orderNumber": "6ES7 513-1FL02-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 513-1FL02-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1515F-2 PN",
+      "orderNumber": "6ES7 515-2FM00-0AB0",
+      "firmware": "V1.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 515-2FM00-0AB0/V1.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1515F-2 PN",
+      "orderNumber": "6ES7 515-2FM01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 515-2FM01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1515F-2 PN",
+      "orderNumber": "6ES7 515-2FM02-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 515-2FM02-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1515TF-2 PN",
+      "orderNumber": "6ES7 515-2UM01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 515-2UM01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1516F-3 PN/DP",
+      "orderNumber": "6ES7 516-3FN00-0AB0",
+      "firmware": "V1.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 516-3FN00-0AB0/V1.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1516F-3 PN/DP",
+      "orderNumber": "6ES7 516-3FN01-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 516-3FN01-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1516F-3 PN/DP",
+      "orderNumber": "6ES7 516-3FN02-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 516-3FN02-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1516TF-3 PN/DP",
+      "orderNumber": "6ES7 516-3UN00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 516-3UN00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1517F-3 PN/DP",
+      "orderNumber": "6ES7 517-3FP00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 517-3FP00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1517TF-3 PN/DP",
+      "orderNumber": "6ES7 517-3UP00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 517-3UP00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1518F-4 PN/DP",
+      "orderNumber": "6ES7 518-4FP00-0AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 518-4FP00-0AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1518F-4 PN/DP",
+      "orderNumber": "6ES7 518-4FP00-3AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 518-4FP00-3AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    },
+    {
+      "model": "CPU 1518F-4 PN/DP MFP",
+      "orderNumber": "6ES7 518-4FX00-1AB0",
+      "firmware": "V2.8",
+      "family": "S7-1500",
+      "typeIdentifier": "OrderNumber:6ES7 518-4FX00-1AB0/V2.8",
+      "route": "f_read_only",
+      "originalSimulation": "not_run",
+      "ordinaryBlocks": [
+        {
+          "name": "CheckNetwork",
+          "language": "LAD",
+          "compileErrors": 0
+        },
+        {
+          "name": "Main",
+          "language": "SCL",
+          "compileErrors": 0
+        }
+      ],
+      "reopened": true,
+      "archiveRetrieved": true,
+      "hardwareMatched": true,
+      "standardBlocksRead": 2,
+      "sourcePreviewBlocked": true,
+      "simulationPreviewBlocked": true,
+      "previewFingerprintUnchanged": true,
+      "stationCompile": "openness_f_station_restricted",
+      "failSafeActivation": true,
+      "diagnostic": "Compiling a failsafe device by openness is not supported.",
+      "ordinaryReview": "reviewed_read_only",
+      "foreignCpuSampleRejected": true,
+      "simulationObservation": null,
+      "safetyProgramVerified": false
+    }
+  ]
+}

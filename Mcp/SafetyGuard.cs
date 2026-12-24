@@ -47,6 +47,22 @@ namespace SiemensMCPServer.Mcp
         private static bool IsSingleSafetyObject(object node, out string reason)
         {
             reason = "";
+#if V16_COMBINED
+            if (node is Siemens.Engineering.HW.DeviceItem item && item.Classification.ToString() == "CPU")
+            {
+                if (SiemensMCPServer.Extensions.LadV16Cpu.IsFailsafe(item.TypeIdentifier ?? ""))
+                {
+                    reason = "v16-f-cpu";
+                    return true;
+                }
+                if (item.GetAttributeInfos().Any(a => a.Name == "Failsafe_FCapabilityActivated") &&
+                    !Equals(item.GetAttribute("Failsafe_FCapabilityActivated"), false))
+                {
+                    reason = "v16-f-activation";
+                    return true;
+                }
+            }
+#endif
             string fullName = node.GetType().FullName ?? "";
             if (fullName.IndexOf(".Safety.", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 fullName.IndexOf("Failsafe", StringComparison.OrdinalIgnoreCase) >= 0 ||

@@ -11,11 +11,25 @@
 
 让支持 MCP 的 AI 助手读懂西门子 S7-1200 / S7-1500 程序，核对电气点表与 WinCC 变量，并在隔离的博途 V16 工程副本上验证改动。仅面向 **TIA Portal V16 · Windows x64**。
 
-> [v1.2.1 正式版](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.1) 修复 S7-1500 V1.8 首次仿真下载时的目标语言确认问题。**39/39 个订货号通过编译、下载、RUN 和回读。** [实测数据 JSON](docs/v16/plcsim-1.2.1.json) · [CPU 目录 JSON](docs/v16/cpu-matrix.json)
+> [v1.3.0 正式版](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0) 新增旧款 CPU 逻辑对照、安全型普通块只读分析和 PLCSIM 监控表回读。**39 个原型号直接仿真、21 个旧款独立逻辑对照、28 个安全型只读复核**。 [49 项新记录](docs/v16/validation-1.3.0.json) · [CPU 目录](docs/v16/cpu-matrix.json)
 
 [选择任务](#选择任务) · [AI 调用指南](#ai-调用指南) · [安装](#安装) · [验证范围](#验证范围) · [中文手册](docs/v16/使用说明.md)
 
 ## PLC 型号与固件
+
+### v1.3.0 · 旧款和安全型 CPU
+
+| 目标 | 本机实测通过 | 验证边界 |
+| --- | --- | --- |
+| 21 个旧款 S7-1200，V2.2 / V3.0 | 21/21 按原订货号整站编译、保存、重开。相同逻辑在 12 个同名 V4.4 目标上分 21 次运行，84 组输入、168 次输出核对全部通过 | 原型号未仿真。V4.4 对照只验证样例逻辑 |
+| 6 个 S7-1200F、22 个 S7-1500F | 28/28 识别安全功能启用。56 个普通 LAD/SCL 块单独编译、读取和分析通过。源码生成和下载的 56 次预览均被拦截，前后指纹一致 | V16 Openness 拒绝 28 次安全型整站编译。F 站未下载、未运行，安全程序未验证 |
+| 3 个 R/H 订货号 | 本轮未开发、未测试 | 不计入上述结果 |
+
+**AI 选用流程**　先把完整 `typeIdentifier` 交给 `plan_plcsim_v16`。遇到 `logic_only` 时保留原工程，确认 `logicOnlyTarget` 后在独立副本验证。遇到 `f_read_only` 时用 `review_f_standard_v16` 只读分析普通块。用 `diagnose_plcsim_v16` 分析失败阶段和原始报错。
+
+**回读运行值**　原生工具 `tia_read_plcsim_table` 从已打开的 SIM 表读取两次。核对项目视图 PID、.sim16 路径和变量地址。七变量样例使用 `verify_plcsim_readback_v16` 检查程序编号、扫描计数及四组输出。表格值无法单独证明 CPU 身份。
+
+[49 个订货号的记录与调用示例](docs/v16/validation-1.3.0.md) · [原始读数 JSON](docs/v16/validation-1.3.0.json) · [历史工程验证](docs/v16/validation-1.2.0.md)
 
 ### v1.2.1 · PLCSIM 实测
 
@@ -79,7 +93,7 @@
 
 </details>
 
-**范围。** 每个订货号只测试所列固件的标准程序和 M 区变量。未验证其他固件、实体 PLC、物理 I/O、现场总线、运动控制或安全功能。此前的 [v1.2.0 工程验证](docs/v16/validation-1.2.0.md) 覆盖 91 个订货号，其中 60 个完成整站编译和重开。21 个旧款 S7-1200（V2.2 / V3.0）仅通过工程验证。另有 28 个安全型站和 3 个 R/H 站未通过整站验证。
+**范围。** 以上 39 个原型号的数据来自 v1.2.1。仅验证指定固件的普通程序和 M 区变量。本版没有重新运行这 39 个原型号。未验证其他固件、实体 PLC、物理 I/O、现场总线、运动控制或安全功能。
 
 ### AI 如何选择 CPU
 
@@ -114,7 +128,7 @@
 
 ### 离线模式 · 无需安装博途
 
-v1.2.1 提供 **48 项离线操作**。涉及下载和实测回读时，需要本机博途 V16 和 S7-PLCSIM V16。
+v1.3.0 提供 **52 项离线操作** 和 **83 个原生工具**。工程编译需要本机博途 V16，仿真下载及实时回读还需要 S7-PLCSIM V16。
 
 1. 调用 `siemens_offline_catalog`，检查 `targetVersion` 为 `V16` 且目录含目标操作。上表和示例中的操作名作为 `operation` 参数传入。
 2. 调用 `siemens_offline_describe` 获取该操作的 `inputSchema`。客户端读取用户授权的文件，将内容放入参数。离线服务不按路径读取工程。
@@ -143,18 +157,18 @@ v1.2.1 提供 **48 项离线操作**。涉及下载和实测回读时，需要�
 
 需要 Windows x64 和 .NET Framework 4.8。原生模式另需本机 TIA Portal V16、Openness、相应用户组权限及工程所用选件。每个客户端只保留一套 `tia-v16` 注册。
 
-**安装已发布的 v1.2.1**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
+**安装已发布的 v1.3.0**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.1/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.2.1 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.3.0 -Client codex-plugin -Mode offline
 ```
 
 需要原生模式时，将最后一行的 `-Mode offline` 改为 `-Mode native`。仅在用户明确需要修改工程副本时追加 `-AllowWrites`。安装后新建会话，按上面的模式检查工具目录。
 
 其他客户端可将 `-Client codex-plugin` 换为 `-Client cursor`、`-Client claude-code`、`-Client claude-desktop`、`-Client antigravity` 或 `-Client codex`。传统 Codex 注册与插件安装二选一。
 
-[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
+[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
 
 ## 从源码构建
 
@@ -169,6 +183,7 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 
 ## 验证范围
 
+- **v1.3.0** 的[逐型号验证](docs/v16/validation-1.3.0.md)区分原型号编译、替代机回读、F 型普通块检查和保护拦截。
 - **v1.2.1 仿真复测** 见[逐站实测数据](docs/v16/plcsim-1.2.1.json)。`verify_plcsim_cases_v16` 只比对外部传入的观测值。单独运行此操作不能证明仿真器已运行。
 - **v1.2.0 原生 MCP** 在 1211C V4.4 和 1511-1 PN V2.8 工程副本中完成目标识别、源代码预览、写入、编译、保存、重开与回读。1211C 拒绝 `LINT`，换成 `INT` 后通过，1511 接受 `LINT`。
 - **历次验证** 包括 WinCC Basic 符号变量、数组元素和 1511-1 PN 的 3 组仿真用例。[v1.1.0 记录与输入](docs/v16/validation-1.1.0.md)

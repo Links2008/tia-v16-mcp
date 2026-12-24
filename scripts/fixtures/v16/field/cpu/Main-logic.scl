@@ -1,0 +1,12 @@
+ORGANIZATION_BLOCK "Main"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+BEGIN
+    "CheckNetwork"(EnableTest := FALSE, SampleValid := FALSE, Accepted => "Bench00");
+    "CheckNetwork"(EnableTest := FALSE, SampleValid := TRUE, Accepted => "Bench01");
+    "CheckNetwork"(EnableTest := TRUE, SampleValid := FALSE, Accepted => "Bench10");
+    "CheckNetwork"(EnableTest := TRUE, SampleValid := TRUE, Accepted => "Bench11");
+    "BenchPass" := "Bench11" AND NOT "Bench10" AND NOT "Bench01" AND NOT "Bench00";
+    "BenchCode" := 13040;
+    "BenchTick" := ("BenchTick" + 1) MOD 20000;
+END_ORGANIZATION_BLOCK

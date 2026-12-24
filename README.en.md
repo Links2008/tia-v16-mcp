@@ -11,11 +11,25 @@
 
 Use an MCP client to inspect Siemens S7-1200 and S7-1500 logic, reconcile electrical I/O lists with WinCC tags, and verify changes on an isolated TIA Portal project copy. This project targets **TIA Portal V16 on Windows x64**.
 
-> [v1.2.1](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.1) handles the target-language prompt on the first S7-1500 V1.8 simulator download. **39/39 order numbers passed compilation, download, RUN and readback.** [Test results JSON](docs/v16/plcsim-1.2.1.json) · [CPU catalog JSON](docs/v16/cpu-matrix.json)
+> [v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0) adds legacy logic comparisons, read-only F-CPU inspection and SIM table readback. **39 direct simulations, 21 legacy logic comparisons and 28 read-only F-CPU reviews.** [49 new records](docs/v16/validation-1.3.0.json) · [CPU catalog](docs/v16/cpu-matrix.json)
 
 [Choose a task](#choose-a-task) · [Agent guide](#agent-guide) · [Install](#install) · [Validation](#validation) · [Chinese manual](docs/v16/使用说明.md)
 
 ## PLC models and firmware
+
+### v1.3.0 · Legacy and fail-safe CPUs
+
+| Target | Local results | Verification limits |
+| --- | --- | --- |
+| 21 legacy S7-1200 order numbers, V2.2 / V3.0 | All 21 original stations compiled, saved and reopened. The same logic passed 21 runs on 12 matching V4.4 targets, covering 84 input cases and 168 output comparisons | Only the V4.4 targets ran in PLCSIM. The comparison covers sample logic only |
+| 6 S7-1200F and 22 S7-1500F | All 28 reported F capability active. All 56 ordinary LAD and SCL blocks compiled individually and passed read-only inspection. Guards blocked all 56 source-generation and download previews with unchanged fingerprints | V16 Openness rejected all 28 whole-station compilations. No F station was downloaded or run. Safety logic remains unverified |
+| 3 R/H order numbers | Outside this release | Excluded from the results above |
+
+**Choose a workflow.** Pass the exact `typeIdentifier` to `plan_plcsim_v16`. For `logic_only`, keep the original project, confirm `logicOnlyTarget` and use a separate test project. For `f_read_only`, inspect ordinary blocks with `review_f_standard_v16`. Use `diagnose_plcsim_v16` with the failure stage and original diagnostic.
+
+**Read live values.** The native `tia_read_plcsim_table` tool takes two snapshots of an open SIM table. Check the project-view PID, .sim16 path and tag addresses. For the seven-marker fixture, `verify_plcsim_readback_v16` checks the program ID, changing scan counter and four outputs. Table values alone cannot establish CPU identity.
+
+[49 order numbers and usage examples](docs/v16/validation-1.3.0.md) · [Measurements in JSON](docs/v16/validation-1.3.0.json) · [Earlier engineering checks](docs/v16/validation-1.2.0.md)
 
 ### v1.2.1 · PLCSIM results
 
@@ -79,7 +93,7 @@ Each scan called the same two-contact AND function with fixed inputs `00 / 01 / 
 
 </details>
 
-**Scope.** Each order number covers standard logic and marker memory on the listed firmware only. Other firmware, physical PLCs, physical I/O, fieldbus, motion and safety functions remain unverified. The earlier [v1.2.0 engineering checks](docs/v16/validation-1.2.0.md) covered 91 order numbers. Of the 60 stations that compiled and reopened, 21 older S7-1200 variants (V2.2 / V3.0) passed engineering checks only. Another 28 failsafe and three R/H stations did not pass full station validation.
+**Scope.** The 39 direct runs above are the v1.2.1 results. They cover standard logic and M memory on the listed firmware and were not rerun for this release. Other firmware, physical PLCs, I/O, fieldbus, motion and safety remain unverified.
 
 ### How agents should select a CPU
 
@@ -114,7 +128,7 @@ List the tools in this session. Respect the selected mode and permissions. Treat
 
 ### Offline mode · no TIA Portal required
 
-v1.2.1 offers **48 offline operations**. Simulator downloads and live readback require a local TIA Portal V16 and S7-PLCSIM V16 installation.
+v1.3.0 exposes **52 offline operations** and **83 native tools**. Compilation needs local TIA Portal V16. Simulation and live readback also need S7-PLCSIM V16.
 
 1. Call `siemens_offline_catalog`. Check that `targetVersion` is `V16` and the desired operation exists. Pass the names in the task table as `operation`.
 2. Call `siemens_offline_describe` for its `inputSchema`. The client reads authorized files and supplies their contents. The offline server cannot open a project by path.
@@ -143,18 +157,18 @@ Each offline call accepts up to 4 MiB of decoded input and returns up to 1 MiB. 
 
 Requires Windows x64 and .NET Framework 4.8. Native mode also requires local TIA Portal V16, Openness, group membership and the project's optional components. Keep one `tia-v16` registration per client.
 
-**Install the published v1.2.1 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
+**Install the published v1.3.0 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.1/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.2.1 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.0/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.3.0 -Client codex-plugin -Mode offline
 ```
 
 For native mode, change `-Mode offline` to `-Mode native` on the last line. Append `-AllowWrites` only for explicitly authorized edits on a project copy. Open a fresh client session and check the available tools.
 
 For other clients, replace `-Client codex-plugin` with `-Client cursor`, `-Client claude-code`, `-Client claude-desktop`, `-Client antigravity` or `-Client codex`. Choose either the plugin or traditional Codex registration.
 
-[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
+[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
 
 ## Build from source
 
@@ -169,6 +183,7 @@ Run `Install-Plugin.ps1` from the new directory. A source build may show the sam
 
 ## Validation
 
+- **v1.3.0** separates [original station builds, V4.4 observations, standard F-CPU block inspections and guard checks](docs/v16/validation-1.3.0.md).
 - **v1.2.1 simulation results** are available [per station](docs/v16/plcsim-1.2.1.json). `verify_plcsim_cases_v16` only compares supplied observations. Its result alone cannot establish that a simulator ran.
 - **Native MCP in v1.2.0** identified a 1211C V4.4 and a 1511-1 PN V2.8, previewed and generated source, compiled, saved, reopened and read back both isolated projects. The 1211C rejected `LINT` and accepted `INT`. The 1511 accepted `LINT`.
 - **Earlier checks** covered WinCC Basic symbolic tags, array elements and three simulation cases on a 1511-1 PN. [v1.1.0 results and fixtures](docs/v16/validation-1.1.0.md)

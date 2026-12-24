@@ -29,7 +29,7 @@ def stage(root, version, archive=None):
     if any(x.name.lower().startswith("siemens.engineering") for x in root.rglob("*")):
         raise ValueError("Siemens assemblies cannot be packaged")
     # The archive keeps the V16 manual one level below its root, unlike docs/v16 in Git.
-    for name in ("field-workflows.md", "validation-1.1.0.md", "validation-1.2.0.md"):
+    for name in ("field-workflows.md", "validation-1.1.0.md", "validation-1.2.0.md", "validation-1.3.0.md"):
         page = root / "v16" / name
         if page.is_file():
             markdown = page.read_text("utf-8").replace("](../../scripts/", "](../scripts/")

@@ -62,6 +62,10 @@ namespace SiemensMCPServer.Extensions
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
                     Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
                     Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、孤儿置位、S7-GRAPH 死步、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
+                    Op("plan_plcsim_v16", "规划原机或 V4.4 独立逻辑回归，检查双目标静态约束。", "local", false, LadV16Cpu.SimulationSchema("plan_plcsim_v16")),
+                    Op("diagnose_plcsim_v16", "按固件、阶段和真实报错分类仿真失败原因。", "local", false, LadV16Cpu.SimulationSchema("diagnose_plcsim_v16")),
+                    Op("review_f_standard_v16", "只读分析 F-CPU 的普通程序块，不授权写入或安全程序验证。", "local", false, LadV16Cpu.SimulationSchema("review_f_standard_v16")),
+                    Op("verify_plcsim_readback_v16", "核对七变量样例的两份独立 SIM 表监控值，区分替代站和安全型只读观测。", "local", false, LadV16Cpu.SimulationSchema("verify_plcsim_readback_v16")),
                     Op("cpu_catalog_v16", "按系列、型号或订货号检索 V16 CPU、固件和逐项验证结果。", "local", false, LadV16Cpu.CatalogSchema()),
                     Op("check_cpu_compatibility_v16", "按完整 CPU 订货号与固件或硬件快照检查候选源代码、PLC XML 的已知限制。通过静态检查后仍需原生编译。", "local", false, LadV16Cpu.CheckSchema()),
                     Op("read_io_workbook_v16", "从 XLSX 内容提取点表，按工作表、表头行与列字母选择，保留原行号。", "local", false, LadV16Workbook.Schema()),
@@ -98,6 +102,11 @@ namespace SiemensMCPServer.Extensions
             if (module == "project") return operation == "list_libraries" || operation == "browse_library"
                 ? LibraryInspectionOperations.Execute(operation, input) : ProjectTextOperations.Execute(operation, input);
             JsonElement args = input.TryGetProperty("arguments", out var nested) ? nested : input;
+            if (module == "plc" && (operation == "plan_plcsim_v16" ||
+                operation == "diagnose_plcsim_v16" ||
+                operation == "review_f_standard_v16" ||
+                operation == "verify_plcsim_readback_v16"))
+                return LadV16Cpu.Simulation(operation, args);
             if (module == "plc" && operation == "cpu_catalog_v16") return LadV16Cpu.Catalog(args);
             if (module == "plc" && operation == "check_cpu_compatibility_v16") return LadV16Cpu.Check(args);
             if (module == "plc" && operation == "static_cross_references_v16") return LadV16CrossReferences.Run(args);
