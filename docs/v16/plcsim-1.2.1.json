@@ -1,0 +1,920 @@
+{
+  "release": "1.2.1",
+  "testedPlugin": "1.2.1-local.1-write-ps",
+  "date": "2026-12-24",
+  "engineering": "TIA Portal V16",
+  "simulator": "S7-PLCSIM V16",
+  "scope": "Standard LAD FC101 and SCL OB1 with fixed Boolean inputs and marker memory. One configured firmware per order number. No physical PLC, motion, fieldbus or safety validation.",
+  "projects": 5,
+  "stations": 39,
+  "samples": 78,
+  "outputChecks": 312,
+  "inputs": [
+    "00",
+    "01",
+    "10",
+    "11"
+  ],
+  "expected": "0001",
+  "scanCounterModulus": 20000,
+  "readback": "S7-PLCSIM SIM table via Windows UI Automation",
+  "items": [
+    {
+      "orderNumber": "6ES7 211-1AE40-0XB0",
+      "model": "CPU 1211C DC/DC/DC",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12101,
+      "scanCounters": [
+        19067,
+        4105
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 211-1BE40-0XB0",
+      "model": "CPU 1211C AC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12102,
+      "scanCounters": [
+        1871,
+        6634
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 211-1HE40-0XB0",
+      "model": "CPU 1211C DC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12103,
+      "scanCounters": [
+        2263,
+        6123
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 212-1AE40-0XB0",
+      "model": "CPU 1212C DC/DC/DC",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12104,
+      "scanCounters": [
+        18277,
+        3041
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 212-1BE40-0XB0",
+      "model": "CPU 1212C AC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12105,
+      "scanCounters": [
+        18503,
+        5227
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 212-1HE40-0XB0",
+      "model": "CPU 1212C DC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12106,
+      "scanCounters": [
+        19109,
+        3966
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 214-1AG40-0XB0",
+      "model": "CPU 1214C DC/DC/DC",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12107,
+      "scanCounters": [
+        283,
+        6007
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 214-1BG40-0XB0",
+      "model": "CPU 1214C AC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12108,
+      "scanCounters": [
+        3457,
+        13758
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 214-1HG40-0XB0",
+      "model": "CPU 1214C DC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12109,
+      "scanCounters": [
+        2495,
+        8879
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 215-1AG40-0XB0",
+      "model": "CPU 1215C DC/DC/DC",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12110,
+      "scanCounters": [
+        8877,
+        15328
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 215-1BG40-0XB0",
+      "model": "CPU 1215C AC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12111,
+      "scanCounters": [
+        19381,
+        5410
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 215-1HG40-0XB0",
+      "model": "CPU 1215C DC/DC/Rly",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12112,
+      "scanCounters": [
+        1138,
+        6869
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 217-1AG40-0XB0",
+      "model": "CPU 1217C DC/DC/DC",
+      "family": "S7-1200",
+      "firmware": "V4.4",
+      "simulationProfile": "S7-1200",
+      "benchCode": 12113,
+      "scanCounters": [
+        15125,
+        895
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1AK00-0AB0",
+      "model": "CPU 1511-1 PN",
+      "family": "S7-1500",
+      "firmware": "V1.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12130,
+      "scanCounters": [
+        8039,
+        8466
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": true,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1AK01-0AB0",
+      "model": "CPU 1511-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12131,
+      "scanCounters": [
+        6826,
+        7467
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1AK02-0AB0",
+      "model": "CPU 1511-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12114,
+      "scanCounters": [
+        6370,
+        7007
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1CK00-0AB0",
+      "model": "CPU 1511C-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12132,
+      "scanCounters": [
+        8506,
+        9138
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1CK01-0AB0",
+      "model": "CPU 1511C-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12115,
+      "scanCounters": [
+        8581,
+        9429
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 511-1TK01-0AB0",
+      "model": "CPU 1511T-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12116,
+      "scanCounters": [
+        6769,
+        7400
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 512-1CK00-0AB0",
+      "model": "CPU 1512C-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12133,
+      "scanCounters": [
+        9569,
+        9995
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 512-1CK01-0AB0",
+      "model": "CPU 1512C-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12117,
+      "scanCounters": [
+        9348,
+        10301
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 513-1AL00-0AB0",
+      "model": "CPU 1513-1 PN",
+      "family": "S7-1500",
+      "firmware": "V1.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12134,
+      "scanCounters": [
+        6375,
+        7337
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 513-1AL01-0AB0",
+      "model": "CPU 1513-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12135,
+      "scanCounters": [
+        6773,
+        7416
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 513-1AL02-0AB0",
+      "model": "CPU 1513-1 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12118,
+      "scanCounters": [
+        6299,
+        6932
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 513-2PL00-0AB0",
+      "model": "CPU 1513pro-2 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "ET 200SP",
+      "benchCode": 12174,
+      "scanCounters": [
+        16578,
+        19172
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 515-2AM00-0AB0",
+      "model": "CPU 1515-2 PN",
+      "family": "S7-1500",
+      "firmware": "V1.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12136,
+      "scanCounters": [
+        6724,
+        7664
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 515-2AM01-0AB0",
+      "model": "CPU 1515-2 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12137,
+      "scanCounters": [
+        5673,
+        6325
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 515-2AM02-0AB0",
+      "model": "CPU 1515-2 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12120,
+      "scanCounters": [
+        6419,
+        6960
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 515-2TM01-0AB0",
+      "model": "CPU 1515T-2 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12121,
+      "scanCounters": [
+        6905,
+        7432
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 516-2PN00-0AB0",
+      "model": "CPU 1516pro-2 PN",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "ET 200SP",
+      "benchCode": 12179,
+      "scanCounters": [
+        7898,
+        8540
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 516-3AN00-0AB0",
+      "model": "CPU 1516-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V1.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12138,
+      "scanCounters": [
+        6396,
+        7458
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 516-3AN01-0AB0",
+      "model": "CPU 1516-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12139,
+      "scanCounters": [
+        6296,
+        6931
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 516-3AN02-0AB0",
+      "model": "CPU 1516-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12123,
+      "scanCounters": [
+        5931,
+        6561
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 516-3TN00-0AB0",
+      "model": "CPU 1516T-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12124,
+      "scanCounters": [
+        5696,
+        8487
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 517-3AP00-0AB0",
+      "model": "CPU 1517-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12125,
+      "scanCounters": [
+        6584,
+        9282
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 517-3TP00-0AB0",
+      "model": "CPU 1517T-3 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12126,
+      "scanCounters": [
+        6158,
+        6797
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 518-4AP00-0AB0",
+      "model": "CPU 1518-4 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12127,
+      "scanCounters": [
+        6639,
+        7077
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 518-4AP00-3AB0",
+      "model": "CPU 1518-4 PN/DP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12128,
+      "scanCounters": [
+        6360,
+        6886
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    },
+    {
+      "orderNumber": "6ES7 518-4AX00-1AB0",
+      "model": "CPU 1518-4 PN/DP MFP",
+      "family": "S7-1500",
+      "firmware": "V2.8",
+      "simulationProfile": "S7-1500",
+      "benchCode": 12129,
+      "scanCounters": [
+        7235,
+        7762
+      ],
+      "observations": [
+        "0001",
+        "0001"
+      ],
+      "targetLanguagesOverwritten": false,
+      "compileErrors": 0,
+      "compileWarnings": 0,
+      "downloadErrors": 0,
+      "downloadWarnings": 0,
+      "run": true,
+      "passed": true
+    }
+  ]
+}

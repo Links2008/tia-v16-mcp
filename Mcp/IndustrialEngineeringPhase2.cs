@@ -125,7 +125,7 @@ namespace SiemensMCPServer.Mcp
         [Description("受控在线连接、只读在线/离线程序对比与严格锁定 S7-PLCSIM 仿真接口的受控下载。action 支持 list_interfaces（只读）、online_status（只读）、compare_online（只读对比后自动断线）与 download_plcsim（仅允许含 PLCSIM 的仿真接口，硬拒绝真实物理网卡与 F-CPU 安全站，支持 dryRun）。")]
         public Task<CallToolResult> OnlineAndSimulation(
             string action,
-            [Description("JSON 对象参数：list_interfaces{plcId?}；online_status{plcId}；compare_online{plcId,autoConnect?,modeName?,pcInterfaceName?,targetInterfaceName?,subnetName?,maxNodes?}；download_plcsim{plcId,modeName?:'PN/IE',pcInterfaceName,targetInterfaceName?,subnetName?,downloadOptions?:'Software'|'Hardware'|'HardwareAndSoftware',startAfterDownload?:true}。")] string argumentsJson,
+            [Description("JSON 对象参数：list_interfaces{plcId?}；online_status{plcId}；compare_online{plcId,autoConnect?,modeName?,pcInterfaceName?,targetInterfaceName?,subnetName?,maxNodes?}；download_plcsim{plcId,modeName?:'PN/IE',pcInterfaceName,targetInterfaceName?,subnetName?,downloadOptions?:'Software'|'Hardware'|'HardwareAndSoftware',startAfterDownload?:true,overwriteTargetLanguages?:false}。仅在已确认可覆盖本次专用仿真站的目标语言时显式传 true，限定 PN/IE、PLCSIM #1、1 X1，不支持子网或地址。")] string argumentsJson,
             bool dryRun,
             IProgress<ProgressNotificationValue> progress,
             CancellationToken token)
@@ -1755,6 +1755,7 @@ namespace SiemensMCPServer.Mcp
                 string subnetName = StrProp(args, "subnetName").Trim();
                 string optRaw = StrProp(args, "downloadOptions", fallback: "Software").Trim();
                 bool startAfter = BoolProp(args, "startAfterDownload", true);
+                bool overwriteTargetLanguages = PlcsimLanguagePolicy.ReadConsent(args);
 
                 if (!IsPlcsimInterfaceName(pcName))
                     throw new UnauthorizedAccessException("Safety barrier: tia_online_and_simulation(download_plcsim) strictly allows only PLCSIM interfaces (pcInterfaceName must contain 'PLCSIM'). Real physical PLC download via MCP is prohibited.");
@@ -1772,6 +1773,15 @@ namespace SiemensMCPServer.Mcp
                     ?? throw new NotSupportedException("DownloadProvider is unavailable on target CPU.");
 
                 IConfiguration targetConfig = ResolveConnectionTarget(downloadProvider.Configuration, modeName, pcName, targetIfName, subnetName, out string resolvedSummary);
+                if (overwriteTargetLanguages)
+                {
+                    // Never authorize an overwrite based on a partial interface name or a fallback address.
+                    if (!(targetConfig is ConfigurationTargetInterface target) ||
+                        !(target.Parent is ConfigurationPcInterface pc))
+                        throw new UnauthorizedAccessException("Language overwrite requires a direct PLCSIM target interface.");
+                    PlcsimLanguagePolicy.RequireDirectSimulator(modeName, pcName, targetIfName, subnetName,
+                        pc.Name, pc.Number, target.Name);
+                }
 
                 if (dryRun)
                 {
@@ -1784,6 +1794,7 @@ namespace SiemensMCPServer.Mcp
                         resolvedConnection = resolvedSummary,
                         downloadOptions = dlOpt.ToString(),
                         startAfterDownload = startAfter,
+                        overwriteTargetLanguages,
                         simulationCompileEnabled = true,
                         safetyBarrierPassed = true,
                         plcsimOnlyEnforced = true
@@ -1821,6 +1832,13 @@ namespace SiemensMCPServer.Mcp
                     {
                         atd.CurrentSelection = AlarmTextLibrariesDownloadSelections.ConsistentDownload;
                         configuredSteps.Add("AlarmTextLibrariesDownload=ConsistentDownload");
+                    }
+                    else if (cfg is OverwriteTargetLanguages languages)
+                    {
+                        if (!overwriteTargetLanguages)
+                            throw new InvalidOperationException("PLCSIM requires a target language overwrite. Confirm the dedicated simulator, then preview and retry with overwriteTargetLanguages=true.");
+                        languages.Checked = true;
+                        configuredSteps.Add("OverwriteTargetLanguages=true");
                     }
                     else if (cfg is OverwriteSystemData osd)
                     {
@@ -1897,6 +1915,7 @@ namespace SiemensMCPServer.Mcp
                     plcId = targetPlcId,
                     resolvedConnection = resolvedSummary,
                     downloadOptions = dlOpt.ToString(),
+                    overwriteTargetLanguages,
                     state = dlResult.State.ToString(),
                     errorCount = dlResult.ErrorCount,
                     warningCount = dlResult.WarningCount,

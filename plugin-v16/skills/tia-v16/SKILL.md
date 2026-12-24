@@ -9,6 +9,7 @@ description: 使用博途 V16 MCP 分析或生成西门子 PLC 的 LAD、FBD、S
 - 生成 PLC 程序前确认目标 CPU。原生从 `plc_list_targets` 返回的所选 PLC 的 `cpu.typeIdentifier` 读取订货号与固件，单设备也可把 `tia_read_device_hardware` 的结果传给 `check_cpu_compatibility_v16` 的 `hardware`。离线用 `cpu_catalog_v16` 查询，不能用站名、系列或最新固件代替实机型号。将完整标识传给支持 `targetCpu` 的操作，检查 `cpuReview`。遇到 `blocked` 先处理限制，未提供标识时说明未按型号检查。`catalog_only` 没有该固件的实测结果。`requires_native_compile` 仍需在相同型号和固件的副本上编译，已有仿真记录只适用于样例。
 - 规划仿真时核对 `cpu.simulationProfile`，不要从系列名猜测启动选项，也不要替换工程中的实际 CPU。可以给 `check_cpu_compatibility_v16` 传入 `simulationProfile` 核对记录。未验证时保留未知状态。
 - 以当前目录为准。点表按 PLC 和版本分组，Excel 使用 `read_io_workbook_v16`，保留行号并收集所有页。核对 `io_table_audit_v16` 的 `verdict`、`coverage`、`counts` 和 `page`，不能只看 `consistent`。同名冲突先核对输入版本。HMI 检查 `candidateAvailable` 与 `skipPage`，不要导入没有候选内容的结果。核对目标工程已启用的 culture。符号变量和数组元素需要能解析 PLC 符号的集成连接，独立屏只有已核实的绝对地址时可选 Absolute，禁止猜测 DB 偏移。
+- 用户明确授权在专用 S7-PLCSIM V16 实例上测试时，先核对虚拟目标。S7-1500 V1.8 首次下载可能要求覆盖目标语言。默认不允许覆盖。仅确认该授权后，在 `tia_online_and_simulation` 的 `download_plcsim` 预览和执行中，才将 `argumentsJson` 内的 `overwriteTargetLanguages` 设为布尔值 `true`。只支持 `PN/IE`、`PLCSIM` 接口 1、显式目标 `1 X1`，不指定子网。核对 `configuredSteps`。不得向实体控制器下载。
 - 比较同名块用 `compare_lad_networks_v16`，按网络位置对照，另查接口变化。用 `replay_lad_trace_v16` 解释导出的布尔采样，缺值保持未知。用 `verify_plcsim_cases_v16` 比对独立观测，禁止把期望值当作实测值。以上操作不证明已运行仿真或现场设备。
 - 原生模式先调用 `siemens_list_workflows`，根据当前任务选择 PLC、HMI、工程文本或库指引。用返回的版本和 SHA-256 调用 `siemens_read_workflow` 及相关参考资料。只操作用户指定的工程和对象，先确认路径、设备、离线状态和已有授权。
 - 写入前保留原件，在隔离副本中预览，核对影响范围与指纹。不要更改安全对象、绕过保护或重复执行状态未明的写入。编译、保存和重开回读分开核对。静态分析和编译成功不能证明实际设备行为。

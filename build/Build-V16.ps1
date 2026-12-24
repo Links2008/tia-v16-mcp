@@ -2,7 +2,7 @@
     [ValidateSet('Combined', 'Native')][string]$Mode = 'Combined',
     [string]$Destination = '', [string]$Dotnet = 'dotnet',
     [string]$Python = 'python', [string]$InstallRoot = '',
-    [string]$PluginVersion = '1.2.0', [string]$PluginZip = ''
+    [string]$PluginVersion = '1.2.1', [string]$PluginZip = ''
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

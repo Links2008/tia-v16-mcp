@@ -11,18 +11,75 @@
 
 让支持 MCP 的 AI 助手读懂西门子 S7-1200 / S7-1500 程序，核对电气点表与 WinCC 变量，并在隔离的博途 V16 工程副本上验证改动。仅面向 **TIA Portal V16 · Windows x64**。
 
-> [v1.2.0 发布包](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.0) 提供 **48 项离线操作**。按订货号和固件识别 CPU，检查生成程序的型号限制。[逐型号实测结果](docs/v16/validation-1.2.0.md) · [供 AI 读取的 JSON](docs/v16/cpu-matrix.json)
+> [v1.2.1 正式版](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.1) 修复 S7-1500 V1.8 首次仿真下载时的目标语言确认问题。**39/39 个订货号通过编译、下载、RUN 和回读。** [实测数据 JSON](docs/v16/plcsim-1.2.1.json) · [CPU 目录 JSON](docs/v16/cpu-matrix.json)
 
 [选择任务](#选择任务) · [AI 调用指南](#ai-调用指南) · [安装](#安装) · [验证范围](#验证范围) · [中文手册](docs/v16/使用说明.md)
 
 ## PLC 型号与固件
 
-| 本机 V16 测试范围 | 工程编译和重开 | PLCSIM 运行与回读 |
-| --- | ---: | ---: |
-| S7-1200，1211C、1212C、1214C、1215C、1217C | 34 个订货号 | 13 个 V4.4 |
-| S7-1500，1511 至 1518，含部分 C、T、pro、MFP | 26 个订货号 | 26 个 V1.8 或 V2.8 |
+### v1.2.1 · PLCSIM 实测
 
-本机目录识别了 **91 个订货号**，每个选最高可用固件建立独立工程。上表只列通过整站编译的 60 个。21 个旧款 1200 的 V2.2 / V3.0 低于本版仿真固件范围。另外 28 个安全型站受 Openness 编译限制，3 个 R/H 站缺少冗余网络组态，均未计为通过。39 次仿真核验了标准 LAD 与 SCL 样例的编号、正反逻辑和连续扫描。未覆盖其他固件组合、运动控制、安全逻辑或实体 PLC。[型号、警告和实测值](docs/v16/validation-1.2.0.md)
+| CPU | 指定固件 | PLCSIM 启动选项 | 通过 / 测试 |
+| --- | --- | --- | ---: |
+| S7-1200 · 1211C、1212C、1214C、1215C、1217C | V4.4 | `S7-1200` | 13 / 13 |
+| S7-1500 · 1511、1513、1515、1516 | V1.8 | `S7-1500` | 4 / 4 |
+| S7-1500 · 1511 至 1518，含部分 C、T、MFP | V2.8 | `S7-1500` | 20 / 20 |
+| S7-1500 · 1513pro-2 PN、1516pro-2 PN | V2.8 | `ET 200SP` | 2 / 2 |
+
+**修复了什么。** CPU 1511-1 PN（`6ES7 511-1AK00-0AB0`，V1.8）首次下载到空白仿真站时，博途要求确认 `OverwriteTargetLanguages`，原版因此中断。现在 `tia_online_and_simulation` 的 `download_plcsim` 支持显式确认。`overwriteTargetLanguages` 默认关闭。只有确认允许覆盖专用仿真站的目标语言后，才在预览和执行的 `argumentsJson` 中传入布尔值 `true`。该选项仅接受 `PN/IE`、`PLCSIM` 接口 1、指定目标 `1 X1`，不接受子网或地址回退。检查返回的 `configuredSteps` 确认是否实际执行了覆盖。本轮只触发了 1 次。
+
+**如何实测。** 2026-12-24，使用本次修复的 Codex 原生插件构建 `1.2.1-local.1-write-ps`，在 5 个隔离工程内分别建站。每站生成变量表、LAD 函数 FC101 和 SCL 主程序 OB1，由博途 V16 编译、保存并回读程序块，再向 S7-PLCSIM V16 下载硬件与软件。**编译和下载合计 0 错误、0 警告。** 虚拟 CPU 进入 RUN 后，从本机监控表独立读取两次，由 `verify_plcsim_cases_v16` 比对实测值。39 站共取得 **78 份样本，312 次输出核对全部通过**。
+
+<details>
+<summary>展开 39 个订货号的实测明细（型号、固件、回读编号和两次扫描计数）</summary>
+
+每次扫描用固定输入 `00 / 01 / 10 / 11` 调用同一个双触点串联函数。两次采样的编号都匹配本站，输出均为 `0001`，汇总位均为真。扫描计数按 20000 取模，数值变小表示已回绕。[下载逐站 JSON](docs/v16/plcsim-1.2.1.json)
+
+| CPU | 订货号 | 固件 | 回读编号 | 扫描计数 ① → ② | 结果 |
+| --- | --- | --- | ---: | ---: | --- |
+| CPU 1211C DC/DC/DC | `6ES7 211-1AE40-0XB0` | V4.4 | 12101 | 19067 → 4105 | 通过 |
+| CPU 1211C AC/DC/Rly | `6ES7 211-1BE40-0XB0` | V4.4 | 12102 | 1871 → 6634 | 通过 |
+| CPU 1211C DC/DC/Rly | `6ES7 211-1HE40-0XB0` | V4.4 | 12103 | 2263 → 6123 | 通过 |
+| CPU 1212C DC/DC/DC | `6ES7 212-1AE40-0XB0` | V4.4 | 12104 | 18277 → 3041 | 通过 |
+| CPU 1212C AC/DC/Rly | `6ES7 212-1BE40-0XB0` | V4.4 | 12105 | 18503 → 5227 | 通过 |
+| CPU 1212C DC/DC/Rly | `6ES7 212-1HE40-0XB0` | V4.4 | 12106 | 19109 → 3966 | 通过 |
+| CPU 1214C DC/DC/DC | `6ES7 214-1AG40-0XB0` | V4.4 | 12107 | 283 → 6007 | 通过 |
+| CPU 1214C AC/DC/Rly | `6ES7 214-1BG40-0XB0` | V4.4 | 12108 | 3457 → 13758 | 通过 |
+| CPU 1214C DC/DC/Rly | `6ES7 214-1HG40-0XB0` | V4.4 | 12109 | 2495 → 8879 | 通过 |
+| CPU 1215C DC/DC/DC | `6ES7 215-1AG40-0XB0` | V4.4 | 12110 | 8877 → 15328 | 通过 |
+| CPU 1215C AC/DC/Rly | `6ES7 215-1BG40-0XB0` | V4.4 | 12111 | 19381 → 5410 | 通过 |
+| CPU 1215C DC/DC/Rly | `6ES7 215-1HG40-0XB0` | V4.4 | 12112 | 1138 → 6869 | 通过 |
+| CPU 1217C DC/DC/DC | `6ES7 217-1AG40-0XB0` | V4.4 | 12113 | 15125 → 895 | 通过 |
+| CPU 1511-1 PN | `6ES7 511-1AK00-0AB0` | V1.8 | 12130 | 8039 → 8466 | 通过 |
+| CPU 1511-1 PN | `6ES7 511-1AK01-0AB0` | V2.8 | 12131 | 6826 → 7467 | 通过 |
+| CPU 1511-1 PN | `6ES7 511-1AK02-0AB0` | V2.8 | 12114 | 6370 → 7007 | 通过 |
+| CPU 1511C-1 PN | `6ES7 511-1CK00-0AB0` | V2.8 | 12132 | 8506 → 9138 | 通过 |
+| CPU 1511C-1 PN | `6ES7 511-1CK01-0AB0` | V2.8 | 12115 | 8581 → 9429 | 通过 |
+| CPU 1511T-1 PN | `6ES7 511-1TK01-0AB0` | V2.8 | 12116 | 6769 → 7400 | 通过 |
+| CPU 1512C-1 PN | `6ES7 512-1CK00-0AB0` | V2.8 | 12133 | 9569 → 9995 | 通过 |
+| CPU 1512C-1 PN | `6ES7 512-1CK01-0AB0` | V2.8 | 12117 | 9348 → 10301 | 通过 |
+| CPU 1513-1 PN | `6ES7 513-1AL00-0AB0` | V1.8 | 12134 | 6375 → 7337 | 通过 |
+| CPU 1513-1 PN | `6ES7 513-1AL01-0AB0` | V2.8 | 12135 | 6773 → 7416 | 通过 |
+| CPU 1513-1 PN | `6ES7 513-1AL02-0AB0` | V2.8 | 12118 | 6299 → 6932 | 通过 |
+| CPU 1513pro-2 PN | `6ES7 513-2PL00-0AB0` | V2.8 | 12174 | 16578 → 19172 | 通过 |
+| CPU 1515-2 PN | `6ES7 515-2AM00-0AB0` | V1.8 | 12136 | 6724 → 7664 | 通过 |
+| CPU 1515-2 PN | `6ES7 515-2AM01-0AB0` | V2.8 | 12137 | 5673 → 6325 | 通过 |
+| CPU 1515-2 PN | `6ES7 515-2AM02-0AB0` | V2.8 | 12120 | 6419 → 6960 | 通过 |
+| CPU 1515T-2 PN | `6ES7 515-2TM01-0AB0` | V2.8 | 12121 | 6905 → 7432 | 通过 |
+| CPU 1516pro-2 PN | `6ES7 516-2PN00-0AB0` | V2.8 | 12179 | 7898 → 8540 | 通过 |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN00-0AB0` | V1.8 | 12138 | 6396 → 7458 | 通过 |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN01-0AB0` | V2.8 | 12139 | 6296 → 6931 | 通过 |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN02-0AB0` | V2.8 | 12123 | 5931 → 6561 | 通过 |
+| CPU 1516T-3 PN/DP | `6ES7 516-3TN00-0AB0` | V2.8 | 12124 | 5696 → 8487 | 通过 |
+| CPU 1517-3 PN/DP | `6ES7 517-3AP00-0AB0` | V2.8 | 12125 | 6584 → 9282 | 通过 |
+| CPU 1517T-3 PN/DP | `6ES7 517-3TP00-0AB0` | V2.8 | 12126 | 6158 → 6797 | 通过 |
+| CPU 1518-4 PN/DP | `6ES7 518-4AP00-0AB0` | V2.8 | 12127 | 6639 → 7077 | 通过 |
+| CPU 1518-4 PN/DP | `6ES7 518-4AP00-3AB0` | V2.8 | 12128 | 6360 → 6886 | 通过 |
+| CPU 1518-4 PN/DP MFP | `6ES7 518-4AX00-1AB0` | V2.8 | 12129 | 7235 → 7762 | 通过 |
+
+</details>
+
+**范围。** 每个订货号只测试所列固件的标准程序和 M 区变量。未验证其他固件、实体 PLC、物理 I/O、现场总线、运动控制或安全功能。此前的 [v1.2.0 工程验证](docs/v16/validation-1.2.0.md) 覆盖 91 个订货号，其中 60 个完成整站编译和重开。21 个旧款 S7-1200（V2.2 / V3.0）仅通过工程验证。另有 28 个安全型站和 3 个 R/H 站未通过整站验证。
 
 ### AI 如何选择 CPU
 
@@ -57,6 +114,8 @@
 
 ### 离线模式 · 无需安装博途
 
+v1.2.1 提供 **48 项离线操作**。涉及下载和实测回读时，需要本机博途 V16 和 S7-PLCSIM V16。
+
 1. 调用 `siemens_offline_catalog`，检查 `targetVersion` 为 `V16` 且目录含目标操作。上表和示例中的操作名作为 `operation` 参数传入。
 2. 调用 `siemens_offline_describe` 获取该操作的 `inputSchema`。客户端读取用户授权的文件，将内容放入参数。离线服务不按路径读取工程。
 3. 调用 `siemens_offline_analyze`。将符合 schema 的对象序列化**一次**，作为字符串传给 `input`。同一个 `sessionId` 必须留在同一服务会话内。
@@ -84,18 +143,18 @@
 
 需要 Windows x64 和 .NET Framework 4.8。原生模式另需本机 TIA Portal V16、Openness、相应用户组权限及工程所用选件。每个客户端只保留一套 `tia-v16` 注册。
 
-**安装已发布的 v1.2.0**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
+**安装已发布的 v1.2.1**。以下命令适用于支持 `codex plugin` 的 Codex CLI。下载后先检查脚本，再执行安装命令。默认离线模式。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.2.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.1/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.2.1 -Client codex-plugin -Mode offline
 ```
 
 需要原生模式时，将最后一行的 `-Mode offline` 改为 `-Mode native`。仅在用户明确需要修改工程副本时追加 `-AllowWrites`。安装后新建会话，按上面的模式检查工具目录。
 
 其他客户端可将 `-Client codex-plugin` 换为 `-Client cursor`、`-Client claude-code`、`-Client claude-desktop`、`-Client antigravity` 或 `-Client codex`。传统 Codex 注册与插件安装二选一。
 
-[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
+[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip.sha256) · [Openness 授权、升级与卸载](plugin-v16/README.md) · [安装指南](docs/install.md)
 
 ## 从源码构建
 
@@ -110,6 +169,7 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 
 ## 验证范围
 
+- **v1.2.1 仿真复测** 见[逐站实测数据](docs/v16/plcsim-1.2.1.json)。`verify_plcsim_cases_v16` 只比对外部传入的观测值。单独运行此操作不能证明仿真器已运行。
 - **v1.2.0 原生 MCP** 在 1211C V4.4 和 1511-1 PN V2.8 工程副本中完成目标识别、源代码预览、写入、编译、保存、重开与回读。1211C 拒绝 `LINT`，换成 `INT` 后通过，1511 接受 `LINT`。
 - **历次验证** 包括 WinCC Basic 符号变量、数组元素和 1511-1 PN 的 3 组仿真用例。[v1.1.0 记录与输入](docs/v16/validation-1.1.0.md)
 - **现场边界。** 工程文件、编译和仿真结果都不能单独证明实际接线、通信、联锁时序或机器安全。

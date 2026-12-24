@@ -11,18 +11,75 @@
 
 Use an MCP client to inspect Siemens S7-1200 and S7-1500 logic, reconcile electrical I/O lists with WinCC tags, and verify changes on an isolated TIA Portal project copy. This project targets **TIA Portal V16 on Windows x64**.
 
-> [v1.2.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.0) ships **48 offline operations**. Identify the CPU by order number and firmware, then check the proposed program against known limits. [Per-CPU results](docs/v16/validation-1.2.0.md) · [JSON for agents](docs/v16/cpu-matrix.json)
+> [v1.2.1](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.2.1) handles the target-language prompt on the first S7-1500 V1.8 simulator download. **39/39 order numbers passed compilation, download, RUN and readback.** [Test results JSON](docs/v16/plcsim-1.2.1.json) · [CPU catalog JSON](docs/v16/cpu-matrix.json)
 
 [Choose a task](#choose-a-task) · [Agent guide](#agent-guide) · [Install](#install) · [Validation](#validation) · [Chinese manual](docs/v16/使用说明.md)
 
 ## PLC models and firmware
 
-| Local V16 test scope | Station compile and reopen | PLCSIM RUN and readback |
-| --- | ---: | ---: |
-| S7-1200, 1211C, 1212C, 1214C, 1215C and 1217C | 34 order numbers | 13 on V4.4 |
-| S7-1500, 1511 through 1518, including selected C, T, pro and MFP variants | 26 order numbers | 26 on V1.8 or V2.8 |
+### v1.2.1 · PLCSIM results
 
-The local catalog yielded **91 order numbers**. Each had a new project with its highest available firmware. The table includes the 60 that compiled. The 21 older S7-1200 CPUs on V2.2 or V3.0 fall below the V16 simulator range. Openness refused 28 failsafe stations. Three R/H stations lacked the required redundancy configuration. The 39 simulation runs checked the program ID, positive and negative LAD cases, and a changing SCL scan counter. Other firmware combinations, motion, safety and physical PLCs remain unverified. [Models, warnings and captured results](docs/v16/validation-1.2.0.md)
+| CPU | Firmware tested | PLCSIM startup profile | Passed / tested |
+| --- | --- | --- | ---: |
+| S7-1200 · 1211C, 1212C, 1214C, 1215C, 1217C | V4.4 | `S7-1200` | 13 / 13 |
+| S7-1500 · 1511, 1513, 1515, 1516 | V1.8 | `S7-1500` | 4 / 4 |
+| S7-1500 · 1511 through 1518, including selected C, T and MFP variants | V2.8 | `S7-1500` | 20 / 20 |
+| S7-1500 · 1513pro-2 PN, 1516pro-2 PN | V2.8 | `ET 200SP` | 2 / 2 |
+
+**What changed.** The first download of a CPU 1511-1 PN (`6ES7 511-1AK00-0AB0`, V1.8) to a fresh simulator stopped when TIA Portal requested `OverwriteTargetLanguages`. The `download_plcsim` action in `tia_online_and_simulation` now supports explicit consent. `overwriteTargetLanguages` defaults to false. Only after confirming that the dedicated simulator's target languages may be replaced, set this field to the Boolean `true` in `argumentsJson` for both preview and execution. The option requires `PN/IE`, `PLCSIM` interface 1 and an explicit `1 X1` target. It rejects subnets and address fallback. Check `configuredSteps` to see whether TIA requested the overwrite. It occurred once in this run.
+
+**What ran.** On 2026-12-24, the native Codex plugin build containing this fix (`1.2.1-local.1-write-ps`) created a separate station for each order number across five isolated projects. For each station it generated a tag table, LAD FC101 and SCL OB1, compiled and saved the project in TIA Portal V16, read the blocks back and downloaded hardware and software to S7-PLCSIM V16. **Compilation and download produced 0 errors and 0 warnings.** After each virtual CPU entered RUN, two independent SIM table samples were collected and compared with `verify_plcsim_cases_v16`. **All 312 output checks passed across 78 samples.**
+
+<details>
+<summary>Show all 39 order numbers, firmware versions, program IDs and scan counters</summary>
+
+Each scan called the same two-contact AND function with fixed inputs `00 / 01 / 10 / 11`. Both samples matched the station's program ID, returned `0001` and reported a true pass bit. The scan counter wraps at 20000, so the second value can be lower. [Download per-station JSON](docs/v16/plcsim-1.2.1.json)
+
+| CPU | Order number | Firmware | Program ID | Scan counter ① → ② | Result |
+| --- | --- | --- | ---: | ---: | --- |
+| CPU 1211C DC/DC/DC | `6ES7 211-1AE40-0XB0` | V4.4 | 12101 | 19067 → 4105 | Pass |
+| CPU 1211C AC/DC/Rly | `6ES7 211-1BE40-0XB0` | V4.4 | 12102 | 1871 → 6634 | Pass |
+| CPU 1211C DC/DC/Rly | `6ES7 211-1HE40-0XB0` | V4.4 | 12103 | 2263 → 6123 | Pass |
+| CPU 1212C DC/DC/DC | `6ES7 212-1AE40-0XB0` | V4.4 | 12104 | 18277 → 3041 | Pass |
+| CPU 1212C AC/DC/Rly | `6ES7 212-1BE40-0XB0` | V4.4 | 12105 | 18503 → 5227 | Pass |
+| CPU 1212C DC/DC/Rly | `6ES7 212-1HE40-0XB0` | V4.4 | 12106 | 19109 → 3966 | Pass |
+| CPU 1214C DC/DC/DC | `6ES7 214-1AG40-0XB0` | V4.4 | 12107 | 283 → 6007 | Pass |
+| CPU 1214C AC/DC/Rly | `6ES7 214-1BG40-0XB0` | V4.4 | 12108 | 3457 → 13758 | Pass |
+| CPU 1214C DC/DC/Rly | `6ES7 214-1HG40-0XB0` | V4.4 | 12109 | 2495 → 8879 | Pass |
+| CPU 1215C DC/DC/DC | `6ES7 215-1AG40-0XB0` | V4.4 | 12110 | 8877 → 15328 | Pass |
+| CPU 1215C AC/DC/Rly | `6ES7 215-1BG40-0XB0` | V4.4 | 12111 | 19381 → 5410 | Pass |
+| CPU 1215C DC/DC/Rly | `6ES7 215-1HG40-0XB0` | V4.4 | 12112 | 1138 → 6869 | Pass |
+| CPU 1217C DC/DC/DC | `6ES7 217-1AG40-0XB0` | V4.4 | 12113 | 15125 → 895 | Pass |
+| CPU 1511-1 PN | `6ES7 511-1AK00-0AB0` | V1.8 | 12130 | 8039 → 8466 | Pass |
+| CPU 1511-1 PN | `6ES7 511-1AK01-0AB0` | V2.8 | 12131 | 6826 → 7467 | Pass |
+| CPU 1511-1 PN | `6ES7 511-1AK02-0AB0` | V2.8 | 12114 | 6370 → 7007 | Pass |
+| CPU 1511C-1 PN | `6ES7 511-1CK00-0AB0` | V2.8 | 12132 | 8506 → 9138 | Pass |
+| CPU 1511C-1 PN | `6ES7 511-1CK01-0AB0` | V2.8 | 12115 | 8581 → 9429 | Pass |
+| CPU 1511T-1 PN | `6ES7 511-1TK01-0AB0` | V2.8 | 12116 | 6769 → 7400 | Pass |
+| CPU 1512C-1 PN | `6ES7 512-1CK00-0AB0` | V2.8 | 12133 | 9569 → 9995 | Pass |
+| CPU 1512C-1 PN | `6ES7 512-1CK01-0AB0` | V2.8 | 12117 | 9348 → 10301 | Pass |
+| CPU 1513-1 PN | `6ES7 513-1AL00-0AB0` | V1.8 | 12134 | 6375 → 7337 | Pass |
+| CPU 1513-1 PN | `6ES7 513-1AL01-0AB0` | V2.8 | 12135 | 6773 → 7416 | Pass |
+| CPU 1513-1 PN | `6ES7 513-1AL02-0AB0` | V2.8 | 12118 | 6299 → 6932 | Pass |
+| CPU 1513pro-2 PN | `6ES7 513-2PL00-0AB0` | V2.8 | 12174 | 16578 → 19172 | Pass |
+| CPU 1515-2 PN | `6ES7 515-2AM00-0AB0` | V1.8 | 12136 | 6724 → 7664 | Pass |
+| CPU 1515-2 PN | `6ES7 515-2AM01-0AB0` | V2.8 | 12137 | 5673 → 6325 | Pass |
+| CPU 1515-2 PN | `6ES7 515-2AM02-0AB0` | V2.8 | 12120 | 6419 → 6960 | Pass |
+| CPU 1515T-2 PN | `6ES7 515-2TM01-0AB0` | V2.8 | 12121 | 6905 → 7432 | Pass |
+| CPU 1516pro-2 PN | `6ES7 516-2PN00-0AB0` | V2.8 | 12179 | 7898 → 8540 | Pass |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN00-0AB0` | V1.8 | 12138 | 6396 → 7458 | Pass |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN01-0AB0` | V2.8 | 12139 | 6296 → 6931 | Pass |
+| CPU 1516-3 PN/DP | `6ES7 516-3AN02-0AB0` | V2.8 | 12123 | 5931 → 6561 | Pass |
+| CPU 1516T-3 PN/DP | `6ES7 516-3TN00-0AB0` | V2.8 | 12124 | 5696 → 8487 | Pass |
+| CPU 1517-3 PN/DP | `6ES7 517-3AP00-0AB0` | V2.8 | 12125 | 6584 → 9282 | Pass |
+| CPU 1517T-3 PN/DP | `6ES7 517-3TP00-0AB0` | V2.8 | 12126 | 6158 → 6797 | Pass |
+| CPU 1518-4 PN/DP | `6ES7 518-4AP00-0AB0` | V2.8 | 12127 | 6639 → 7077 | Pass |
+| CPU 1518-4 PN/DP | `6ES7 518-4AP00-3AB0` | V2.8 | 12128 | 6360 → 6886 | Pass |
+| CPU 1518-4 PN/DP MFP | `6ES7 518-4AX00-1AB0` | V2.8 | 12129 | 7235 → 7762 | Pass |
+
+</details>
+
+**Scope.** Each order number covers standard logic and marker memory on the listed firmware only. Other firmware, physical PLCs, physical I/O, fieldbus, motion and safety functions remain unverified. The earlier [v1.2.0 engineering checks](docs/v16/validation-1.2.0.md) covered 91 order numbers. Of the 60 stations that compiled and reopened, 21 older S7-1200 variants (V2.2 / V3.0) passed engineering checks only. Another 28 failsafe and three R/H stations did not pass full station validation.
 
 ### How agents should select a CPU
 
@@ -57,6 +114,8 @@ List the tools in this session. Respect the selected mode and permissions. Treat
 
 ### Offline mode · no TIA Portal required
 
+v1.2.1 offers **48 offline operations**. Simulator downloads and live readback require a local TIA Portal V16 and S7-PLCSIM V16 installation.
+
 1. Call `siemens_offline_catalog`. Check that `targetVersion` is `V16` and the desired operation exists. Pass the names in the task table as `operation`.
 2. Call `siemens_offline_describe` for its `inputSchema`. The client reads authorized files and supplies their contents. The offline server cannot open a project by path.
 3. Call `siemens_offline_analyze`. Serialize the schema-matching object **once** into the `input` string. Keep a `sessionId` in the same server session.
@@ -84,18 +143,18 @@ Each offline call accepts up to 4 MiB of decoded input and returns up to 1 MiB. 
 
 Requires Windows x64 and .NET Framework 4.8. Native mode also requires local TIA Portal V16, Openness, group membership and the project's optional components. Keep one `tia-v16` registration per client.
 
-**Install the published v1.2.0 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
+**Install the published v1.2.1 package** using a Codex CLI with `codex plugin` support. Download and inspect the script before running the second command. Offline mode is the default.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.2.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.2.1/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.2.1 -Client codex-plugin -Mode offline
 ```
 
 For native mode, change `-Mode offline` to `-Mode native` on the last line. Append `-AllowWrites` only for explicitly authorized edits on a project copy. Open a fresh client session and check the available tools.
 
 For other clients, replace `-Client codex-plugin` with `-Client cursor`, `-Client claude-code`, `-Client claude-desktop`, `-Client antigravity` or `-Client codex`. Choose either the plugin or traditional Codex registration.
 
-[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.0/Siemens-V16-MCP-1.2.0-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
+[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.2.1/Siemens-V16-MCP-1.2.1-win-x64.zip.sha256) · [Openness permissions and removal](plugin-v16/README.md) · [Installation guide](docs/install.md)
 
 ## Build from source
 
@@ -110,6 +169,7 @@ Run `Install-Plugin.ps1` from the new directory. A source build may show the sam
 
 ## Validation
 
+- **v1.2.1 simulation results** are available [per station](docs/v16/plcsim-1.2.1.json). `verify_plcsim_cases_v16` only compares supplied observations. Its result alone cannot establish that a simulator ran.
 - **Native MCP in v1.2.0** identified a 1211C V4.4 and a 1511-1 PN V2.8, previewed and generated source, compiled, saved, reopened and read back both isolated projects. The 1211C rejected `LINT` and accepted `INT`. The 1511 accepted `LINT`.
 - **Earlier checks** covered WinCC Basic symbolic tags, array elements and three simulation cases on a 1511-1 PN. [v1.1.0 results and fixtures](docs/v16/validation-1.1.0.md)
 - **Field limits.** Project data, compilation and simulation alone cannot establish physical wiring, communications, interlock timing or machine safety.

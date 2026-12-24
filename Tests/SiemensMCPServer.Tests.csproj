@@ -20,6 +20,7 @@
     <Compile Include="../Shared/SiemensApiTypes.cs" Link="SiemensApiTypes.cs" />
     <Compile Include="../Shared/ProjectGraphicsAccess.cs" Link="ProjectGraphicsAccess.cs" />
     <Compile Include="../Shared/UnifiedScreenCatalog.cs" Link="UnifiedScreenCatalog.cs" />
+    <Compile Include="../Mcp/PlcsimLanguagePolicy.cs" Link="PlcsimLanguagePolicy.cs" />
     <Compile Include="../Mcp/JsonDefaults.cs" Link="JsonDefaults.cs" />
     <Compile Include="../Mcp/ExtensionManager.cs" Link="ExtensionManager.cs" />
     <Compile Include="../Mcp/NativeAssetArchive.cs" Link="NativeAssetArchive.cs" />
