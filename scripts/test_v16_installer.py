@@ -123,8 +123,12 @@ class InstallerTests(unittest.TestCase):
         snippet = message[message.index("[mcp_servers.tia-v16]"):]
         data = tomllib.loads(snippet)["mcp_servers"]["tia-v16"]
         self.assertEqual(["--tia-version=V16", "--allow-writes"], data["args"])
-        self.assertEqual(self.target / "server/SiemensMCPServer.Mcp.exe", Path(data["command"]))
-        self.assertTrue(Path(data["command"]).is_file())
+        # PowerShell can expand an 8.3 TEMP alias when resolving a relative path.
+        command = Path(data["command"])
+        expected = self.target / "server/SiemensMCPServer.Mcp.exe"
+        self.assertTrue(command.is_absolute() and command.is_file())
+        self.assertEqual(expected.resolve(strict=True), command.resolve(strict=True))
+        self.assertTrue(command.samefile(expected))
         self.assertFalse((self.user / "Local/TIA-V16-MCP/.star-prompted").exists())
 
     def test_codex_honors_home_quotes_comments_bom_arrays_and_other_tables(self):
