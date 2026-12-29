@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,6 +18,13 @@ namespace SiemensMCPServer.Extensions
     /// </summary>
     internal static class LadV16DocGenerator
     {
+        private static string ScopeText(string scope) => scope switch {
+            "GlobalVariable" => "全局", "LocalVariable" => "局部", "type" => "类型", _ => scope
+        };
+        private static string AccessText(string access) => access switch {
+            "read" => "读取", "write" => "写入", "readWrite" => "读写", "watch" => "监控", "typeUse" => "类型引用", _ => access
+        };
+
         [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
         internal sealed class Input
         {
@@ -29,6 +35,8 @@ namespace SiemensMCPServer.Extensions
             public bool IncludeHtml { get; set; } = false;
             public bool IncludeMermaid { get; set; } = true;
             public int MaxTableRows { get; set; } = 300;
+            public int Offset { get; set; }
+            public string ExpectedSelectionSha256 { get; set; } = "";
         }
 
         public static object Schema()
@@ -68,7 +76,9 @@ namespace SiemensMCPServer.Extensions
                     },
                     includeHtml = new { type = "boolean", @default = false, description = "是否同步返回可打印 HTML 工程技术说明书。" },
                     includeMermaid = new { type = "boolean", @default = true, description = "是否在 Markdown 中生成 Mermaid 块调用架构图。" },
-                    maxTableRows = new { type = "integer", minimum = 10, maximum = 1000, @default = 300 }
+                    offset = new { type = "integer", minimum = 0, description = "各明细表共用的起始偏移。按 page.nextOffset 继续，直到 hasMore=false。" },
+                    expectedSelectionSha256 = new { type = "string", pattern = "^[0-9a-fA-F]{64}$", description = "后续页传回首页 selectionSha256，核验文件集合、连接映射和解析范围。" },
+                    maxTableRows = new { type = "integer", minimum = 1, maximum = 1000, @default = 300 }
                 }
             };
         }
@@ -76,13 +86,19 @@ namespace SiemensMCPServer.Extensions
         public static JsonElement Run(JsonElement args)
         {
             var input = ExtensionWire.Parse<Input>(args);
-            int maxRows = input.MaxTableRows < 10 || input.MaxTableRows > 1000 ? 300 : input.MaxTableRows;
+            if (input.Offset < 0 || input.MaxTableRows < 1 || input.MaxTableRows > 1000)
+                throw new ArgumentException("offset 应为非负整数，maxTableRows 范围为 1..1000。");
+            if (input.ProjectName != null && input.ProjectName.Length > 256)
+                throw new ArgumentException("projectName 不得超过 256 个字符。");
+            if ((input.Resources?.Length ?? 0) > 256)
+                throw new ArgumentException("resources 最多 256 份。大工程可用 xref_session_v16 分批建立索引。");
 
+            var sessionGaps = Array.Empty<string>();
             var parsedList = new List<LadV16CrossReferences.ParsedResource>();
             var mapDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(input.SessionId))
             {
-                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out var snap, out var smap))
+                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out var snap, out var smap, out sessionGaps))
                     throw new ArgumentException("找不到指定会话或会话已过期: " + input.SessionId);
                 parsedList.AddRange(snap);
                 foreach (var kv in smap) mapDict[kv.Key] = kv.Value;
@@ -90,17 +106,17 @@ namespace SiemensMCPServer.Extensions
             int nodeCounter = 0;
             foreach (var r in input.Resources ?? Array.Empty<LadV16CrossReferences.Resource>())
             {
-                if (r == null || string.IsNullOrWhiteSpace(r.Xml)) continue;
+                if (r == null || string.IsNullOrWhiteSpace(r.Xml)) throw new ArgumentException("Every resource must include non-empty V16 XML.");
                 parsedList.Add(LadV16CrossReferences.ParseResource(r, 4 * 1024 * 1024, 500_000, ref nodeCounter));
             }
             if (parsedList.Count == 0)
                 throw new ArgumentException("请通过 sessionId 或 resources 提供至少 1 份 V16 导出资源。");
 
-            foreach (var m in input.Mappings ?? Array.Empty<LadV16CrossReferences.Mapping>())
-            {
-                if (LadV16CrossReferences.Valid(m.HmiId) && LadV16CrossReferences.Valid(m.Connection) && LadV16CrossReferences.Valid(m.PlcId))
-                    mapDict[m.HmiId + "\n" + m.Connection] = m.PlcId;
-            }
+            mapDict = LadV16CrossReferences.MergeMappings(input.Mappings, mapDict);
+
+            parsedList = parsedList.OrderBy(r => r.DeviceId, StringComparer.Ordinal).ThenBy(r => r.Path, StringComparer.Ordinal).ToList();
+            if (parsedList.Select(r => r.DeviceId + "\n" + r.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != parsedList.Count)
+                throw new ArgumentException("同一 deviceId 和 path 存在重复资源。请核对版本并仅传入一次。");
 
             // 汇总工程结构
             var blocks = new List<(string Device, string Kind, string Name, string Number, string Layout, bool IsSafety)>();
@@ -143,168 +159,91 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            var gaps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var gaps = new HashSet<string>(sessionGaps, StringComparer.OrdinalIgnoreCase);
             var hmiRows = LadV16CrossReferences.ResolveHmiBindings(hmiInputs, allDecls, mapDict, gaps);
 
             string projTitle = string.IsNullOrWhiteSpace(input.ProjectName) ? "TIA-V16-Project" : input.ProjectName.Trim();
-            var md = new StringBuilder();
-            md.AppendLine("# " + MdCell(projTitle) + " — TIA Portal V16 PLC 工程技术说明书");
-            md.AppendLine();
-            md.AppendLine("## 1. 工程总览");
-            md.AppendLine();
-            md.AppendLine("| 指标 | 数量 |");
-            md.AppendLine("| :--- | ---: |");
-            md.AppendLine("| 解析资源总数 | " + parsedList.Count + " |");
-            md.AppendLine("| 程序块 / DB / UDT | " + blocks.Count + " |");
-            md.AppendLine("| PLC 变量声明（I/O 与 M 区） | " + ioTags.Count + " |");
-            md.AppendLine("| DB / UDT 数据字典字段 | " + dbFields.Count + " |");
-            md.AppendLine("| 块调用边数 | " + callEdges.Count + " |");
-            md.AppendLine("| HMI 画面绑定数 | " + hmiRows.Count + " |");
-            md.AppendLine("| 安全相关资源数（只读） | " + blocks.Count(b => b.IsSafety) + " |");
-            md.AppendLine();
+            foreach (var resource in parsedList) gaps.UnionWith(resource.Limitations);
+            var limitations = gaps.OrderBy(x => x, StringComparer.Ordinal).ToArray();
+            var hash = TextListDocument.Hash(JsonSerializer.Serialize(new {
+                project = projTitle, input.IncludeMermaid,
+                files = parsedList.Select(r => new { r.DeviceId, r.Path, r.Sha256 }),
+                mappings = mapDict.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => new { m.Key, m.Value }),
+                limitations
+            }, ExtensionWire.Options));
+            if (args.TryGetProperty("expectedSelectionSha256", out _) && !string.Equals(hash, input.ExpectedSelectionSha256, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("expectedSelectionSha256 不匹配。工程文件、映射或文档范围已变化，请从 offset=0 重新取页。");
 
-            if (input.IncludeMermaid && callEdges.Count > 0)
-            {
-                md.AppendLine("## 2. 程序调用架构图");
-                md.AppendLine();
-                md.AppendLine("```mermaid");
-                md.AppendLine("flowchart LR");
-                foreach (var edge in callEdges.OrderBy(e => e.Caller, StringComparer.OrdinalIgnoreCase).ThenBy(e => e.Callee, StringComparer.OrdinalIgnoreCase).Take(120))
-                {
-                    md.AppendLine("  " + MermaidId(edge.Caller) + "[\"" + EscapeMermaid(edge.Caller) + "\"] --> " + MermaidId(edge.Callee) + "[\"" + EscapeMermaid(edge.Callee) + "\"]");
-                }
-                md.AppendLine("```");
-                md.AppendLine();
-            }
-
-            md.AppendLine("## 3. 程序块与数据结构清单");
-            md.AppendLine();
-            md.AppendLine("| PLC | 类型 | 名称 | 编号 | 访问模式 | 安全标记 |");
-            md.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- |");
-            foreach (var b in blocks.OrderBy(x => x.Device).ThenBy(x => x.Kind).ThenBy(x => x.Name).Take(maxRows))
-            {
-                md.AppendLine($"| {MdCell(b.Device)} | {MdCell(b.Kind)} | `{MdCell(b.Name)}` | {MdCell(b.Number)} | {MdCell(b.Layout)} | {(b.IsSafety ? "F-Safety" : "-")} |");
-            }
-            md.AppendLine();
-
-            if (ioTags.Count > 0)
-            {
-                md.AppendLine("## 4. PLC 变量与 I/O 点表");
-                md.AppendLine();
-                md.AppendLine("| PLC | 符号名 | 逻辑地址 | 数据类型 |");
-                md.AppendLine("| :--- | :--- | :--- | :--- |");
-                foreach (var t in ioTags.OrderBy(x => x.Device).ThenBy(x => x.Address).ThenBy(x => x.Name).Take(maxRows))
-                {
-                    md.AppendLine($"| {MdCell(t.Device)} | `{MdCell(t.Name)}` | `{MdCell(t.Address)}` | {MdCell(t.DataType)} |");
-                }
-                md.AppendLine();
-            }
-
-            if (dbFields.Count > 0)
-            {
-                md.AppendLine("## 5. GlobalDB / UDT 数据字典");
-                md.AppendLine();
-                md.AppendLine("| PLC | 所属块 | 字段路径 | 数据类型 |");
-                md.AppendLine("| :--- | :--- | :--- | :--- |");
-                foreach (var f in dbFields.OrderBy(x => x.Device).ThenBy(x => x.Field).Take(maxRows))
-                {
-                    md.AppendLine($"| {MdCell(f.Device)} | `{MdCell(f.DbName)}` | `{MdCell(f.Field)}` | {MdCell(f.DataType)} |");
-                }
-                md.AppendLine();
-            }
-
-            if (hmiRows.Count > 0)
-            {
-                md.AppendLine("## 6. HMI 画面绑定矩阵");
-                md.AppendLine();
-                md.AppendLine("| HMI | 画面 | 控件 | HMI 变量 | 连接 | PLC 符号 | 状态 |");
-                md.AppendLine("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
-                foreach (var h in hmiRows.OrderBy(x => x.Screen).ThenBy(x => x.Control).Take(maxRows))
-                {
-                    md.AppendLine($"| {MdCell(h.HmiId)} | {MdCell(h.Screen)} | {MdCell(h.Control)} | `{MdCell(h.Tag)}` | {MdCell(h.Connection)} | `{MdCell(h.Symbol)}` | {MdCell(h.Status)} |");
-                }
-                md.AppendLine();
-            }
-
+            var order = StringComparer.Ordinal;
+            var edges = callEdges.OrderBy(e => e.Caller, order).ThenBy(e => e.Callee, order).ToArray();
+            blocks = blocks.OrderBy(x => x.Device, order).ThenBy(x => x.Kind, order).ThenBy(x => x.Name, order).ToList();
+            ioTags = ioTags.OrderBy(x => x.Device, order).ThenBy(x => x.Address, order).ThenBy(x => x.Name, order).ToList();
+            dbFields = dbFields.OrderBy(x => x.Device, order).ThenBy(x => x.Field, order).ToList();
+            hmiRows = hmiRows.OrderBy(x => x.HmiId, order).ThenBy(x => x.Screen, order).ThenBy(x => x.Control, order).ToList();
             var sites = parsedList.SelectMany(r => r.PlcRows)
                 .Where(r => r.Access != "declaration" && r.Access != "call" && r.Symbol.Length > 0)
-                .OrderBy(r => r.PlcId).ThenBy(r => r.Symbol).ThenBy(r => r.Path).ThenBy(r => r.Network).ToList();
-            md.AppendLine("## 7. 维护交接与信号索引");
-            md.AppendLine();
-            md.AppendLine("仅列出已提供导出的静态引用。无引用记录不能排除外部或间接写入。");
-            if (!blocks.Any(b => b.Kind == "FC" || b.Kind == "FB" || b.Kind == "OB")) md.AppendLine("- 未提供可识别的程序块，程序引用未检查。");
-            if (hmiInputs.Count == 0) md.AppendLine("- 未提供画面或 HMI 变量，屏端绑定未检查。");
-            md.AppendLine();
-            md.AppendLine("| PLC | 符号 | 访问 | 块 | 网络 | UID | 来源 |");
-            md.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
-            foreach (var r in sites.Take(maxRows))
-                md.AppendLine($"| {MdCell(r.PlcId)} | {MdCell(r.Symbol)} | {MdCell(r.Access)} | {MdCell(r.Block)} | {MdCell(r.Network)} | {MdCell(r.Uid)} | {MdCell(r.Path)} |");
-            md.AppendLine();
-            md.AppendLine("### 文件版本清单");
-            foreach (var r in parsedList.OrderBy(r => r.DeviceId).ThenBy(r => r.Path).Take(maxRows))
-                md.AppendLine($"- {MdCell(r.DeviceId)} / {MdCell(r.Path)} · SHA-256 `{MdCell(r.Sha256)}`");
-            md.AppendLine();
-            foreach (var resource in parsedList)
-                foreach (var gap in resource.Limitations) gaps.Add(gap);
-            bool truncated = sites.Count > maxRows || parsedList.Count > maxRows || blocks.Count > maxRows || ioTags.Count > maxRows || dbFields.Count > maxRows || hmiRows.Count > maxRows ||
-                (input.IncludeMermaid && callEdges.Count > 120);
-            if (truncated) md.AppendLine("> 部分表格或调用图已截断，汇总数字包含所有已解析条目。");
-            if (gaps.Count > 0)
+                .OrderBy(r => r.PlcId, order).ThenBy(r => r.Symbol, order).ThenBy(r => r.Path, order).ThenBy(r => r.Network, order).ToList();
+            int total = new[] { sites.Count, parsedList.Count, blocks.Count, ioTags.Count, dbFields.Count, hmiRows.Count,
+                input.IncludeMermaid ? edges.Length : 0, limitations.Length }.Max();
+            int safetyCount = blocks.Count(b => b.IsSafety);
+            var overview = new (string label, int count)[] {
+                ("解析资源总数", parsedList.Count), ("程序块 / DB / UDT", blocks.Count), ("PLC 变量声明（I/O 与 M 区）", ioTags.Count),
+                ("DB / UDT 数据字典字段", dbFields.Count), ("块调用关系", callEdges.Count), ("HMI 绑定", hmiRows.Count),
+                ("信号引用位置", sites.Count), ("安全相关资源数（只读）", safetyCount), ("解析限制", gaps.Count)
+            };
+            var summary = new {
+                resourceCount = parsedList.Count, signalSiteCount = sites.Count, blockCount = blocks.Count,
+                ioTagCount = ioTags.Count, dbFieldCount = dbFields.Count, callEdgeCount = callEdges.Count,
+                hmiBindingCount = hmiRows.Count, safetyBlockCount = safetyCount
+            };
+            int offset = input.Offset;
+            int take = input.IncludeMermaid && edges.Length > 120 ? Math.Min(120, input.MaxTableRows) : input.MaxTableRows;
+            bool payloadLimited = false;
+            while (true)
             {
-                md.AppendLine("## 解析限制");
-                foreach (string gap in gaps.OrderBy(x => x, StringComparer.Ordinal).Take(100))
-                    md.AppendLine("- " + MdCell(gap));
+                bool more = (long)offset + take < total;
+                bool truncated = offset > 0 || more;
+                var page = new LadV16DocumentPage(projTitle, input.IncludeHtml, offset, take, hash);
+                if (truncated)
+                    page.Note(offset >= total ? "本页超出明细范围，请从 offset=0 重新读取。"
+                        : $"本页仅列出各明细表第 {offset + 1}–{Math.Min((long)offset + take, total)} 项。汇总数字覆盖全部输入。" +
+                            (more ? $"请继续获取下一页，offset={offset + take}。" : "这是最后一页。"));
+                if (gaps.Count > 0) page.Note($"有 {gaps.Count} 项解析限制，结论只适用于已识别的资料。");
+                if (!parsedList.Any(r => r.HasProgramBody))
+                    page.Note("未提供可识别的程序块，程序引用未检查。");
+                if (hmiInputs.Count == 0) page.Note("未提供画面或 HMI 变量，屏端绑定未检查。");
+                else if (!hmiRows.Any(r => r.Screen.Length != 0)) page.Note("未找到画面控件绑定。变量表上的连接请单独核对。");
+                page.Table("overview", "工程总览", new[] { "指标", "数量" }, overview,
+                    pair => new[] { pair.label, pair.count.ToString(CultureInfo.InvariantCulture) }, overview: true);
+                if (input.IncludeMermaid)
+                    page.Table("calls", "程序调用关系", new[] { "调用方", "被调用块" }, edges,
+                        e => new[] { e.Caller, e.Callee }, diagram: true);
+                page.Table("blocks", "程序块与数据结构清单", new[] { "PLC", "类型", "名称", "编号", "访问模式", "安全标记" },
+                    blocks, b => new[] { b.Device, b.Kind, b.Name, b.Number, b.Layout, b.IsSafety ? "F-Safety" : "—" });
+                page.Table("tags", "PLC 变量与 I/O 点表", new[] { "PLC", "符号名", "逻辑地址", "数据类型" },
+                    ioTags, t => new[] { t.Device, t.Name, t.Address, t.DataType });
+                page.Table("fields", "GlobalDB / UDT 数据字典", new[] { "PLC", "所属块", "字段路径", "数据类型" },
+                    dbFields, f => new[] { f.Device, f.DbName, f.Field, f.DataType });
+                page.Table("bindings", "HMI 绑定矩阵", new[] { "HMI", "画面或变量表", "控件", "HMI 变量", "连接", "PLC", "PLC 符号", "状态" },
+                    hmiRows, h => new[] { h.HmiId, h.Screen.Length == 0 ? h.Path : h.Screen, h.Control, h.Tag, h.Connection, h.PlcId, h.Symbol, h.Status });
+                page.Table("sites", "维护交接与信号索引", new[] { "PLC", "符号", "作用域", "访问", "块或监控表", "网络", "UID", "来源" },
+                    sites, r => new[] { r.PlcId, r.Symbol, ScopeText(r.Scope), AccessText(r.Access), r.Block, r.Network, r.Uid, r.Path });
+                page.Table("files", "文件版本清单", new[] { "设备", "资源路径", "SHA-256" },
+                    parsedList, r => new[] { r.DeviceId, r.Path, r.Sha256 });
+                page.Table("gaps", "解析限制", new[] { "未覆盖的资源或引用" }, limitations, gap => new[] { gap });
+                page.Note("仅列出已提供导出的静态引用。监控表中的信号标为“监控”（watch）。未找到引用时，仍须检查外部或间接写入。");
+                var result = ExtensionWire.Json(new {
+                    format = "tia-plc-engineering-docs-v16-v1", projectName = projTitle, summary,
+                    truncated, limitationCount = gaps.Count, selectionSha256 = hash,
+                    page = new { offset, input.MaxTableRows, effectiveRows = take, payloadLimited, hasMore = more,
+                        nextOffset = more ? (int?)(offset + take) : null },
+                    markdown = page.Markdown, html = page.Html, readOnly = true, nativeCompileVerified = false
+                });
+                if (Encoding.UTF8.GetByteCount(result.GetRawText()) <= 896 * 1024) return result;
+                if (take == 1) throw new ArgumentException("单条文档过大，请缩小资源选择或关闭 includeHtml。");
+                payloadLimited = true;
+                take = Math.Max(1, take / 2);
             }
-            string markdown = md.ToString();
-            string? html = input.IncludeHtml ? RenderSimpleHtml(projTitle, blocks.Count, ioTags.Count, dbFields.Count, hmiRows.Count, markdown) : null;
-
-            return ExtensionWire.Json(new
-            {
-                format = "tia-plc-engineering-docs-v16-v1",
-                projectName = projTitle,
-                summary = new
-                {
-                    resourceCount = parsedList.Count,
-                    signalSiteCount = sites.Count,
-                    blockCount = blocks.Count,
-                    ioTagCount = ioTags.Count,
-                    dbFieldCount = dbFields.Count,
-                    callEdgeCount = callEdges.Count,
-                    hmiBindingCount = hmiRows.Count,
-                    safetyBlockCount = blocks.Count(b => b.IsSafety)
-                },
-                truncated,
-                limitationCount = gaps.Count,
-                markdown,
-                html,
-                readOnly = true,
-                nativeCompileVerified = false
-            });
-        }
-
-        private static string MdCell(string? s) => WebUtility.HtmlEncode(s ?? "").Replace("`", "&#96;").Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
-
-        private static string EscapeMermaid(string s) => WebUtility.HtmlEncode(s ?? "").Replace("`", "&#96;").Replace("\"", "'").Replace("\r", "").Replace("\n", " ");
-
-        private static string MermaidId(string name)
-        {
-            var sb = new StringBuilder("n_");
-            foreach (byte value in Encoding.UTF8.GetBytes(name))
-                sb.Append(value.ToString("x2", System.Globalization.CultureInfo.InvariantCulture));
-            return sb.ToString();
-        }
-
-        private static string RenderSimpleHtml(string title, int blocks, int tags, int fields, int hmi, string markdown)
-        {
-            return "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"/>"
-                + "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline';\"/>"
-                + "<title>" + WebUtility.HtmlEncode(title) + " - PLC 技术说明书</title>"
-                + "<style>body{font-family:'Microsoft YaHei','Segoe UI',sans-serif;max-width:980px;margin:24px auto;padding:0 20px;color:#1e293b;line-height:1.6}"
-                + ".kpi{display:flex;gap:14px;margin:12px 0 20px}.card{flex:1;border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;background:#f8fafc}"
-                + "pre{white-space:pre-wrap;background:#f8fafc;border:1px solid #e2e8f0;padding:16px;border-radius:6px;font-family:Consolas,monospace;font-size:12.5px}</style>"
-                + "</head><body><h1>" + WebUtility.HtmlEncode(title) + " — TIA Portal V16 工程技术说明书</h1>"
-                + $"<div class=\"kpi\"><div class=\"card\">块/DB/UDT: <b>{blocks}</b></div><div class=\"card\">I/O变量: <b>{tags}</b></div><div class=\"card\">DB字段: <b>{fields}</b></div><div class=\"card\">HMI绑定: <b>{hmi}</b></div></div>"
-                + "<pre>" + WebUtility.HtmlEncode(markdown) + "</pre></body></html>";
         }
     }
 }

@@ -804,7 +804,7 @@ namespace SiemensMCPServer.Mcp
             {
                 return new
                 {
-                    ok = true,
+                    ok = cycles.Count == 0,
                     dryRun = true,
                     plcId,
                     sourceCount = ordered.Count,
@@ -980,7 +980,7 @@ namespace SiemensMCPServer.Mcp
                 throw new ArgumentException("At most 64 sources are allowed per batch call.");
             foreach (var el in doc.RootElement.EnumerateArray())
             {
-                if (el.ValueKind != JsonValueKind.Object) throw new ArgumentException("Each source entry must be a JSON object.");
+                LadV16BatchInput.Source(el, list.Count);
                 list.Add(new PlcSourceVelocity.SourceBatchEntry
                 {
                     Name = StrProp(el, "name").Trim(),
@@ -1006,7 +1006,7 @@ namespace SiemensMCPServer.Mcp
                 throw new ArgumentException("At most 128 InstanceDB items are allowed per call.");
             foreach (var el in doc.RootElement.EnumerateArray())
             {
-                if (el.ValueKind != JsonValueKind.Object) throw new ArgumentException("Each InstanceDB entry must be a JSON object.");
+                LadV16BatchInput.Instance(el, list.Count);
                 list.Add(new InstanceDbSpec
                 {
                     Name = StrProp(el, "name", required: true).Trim(),
@@ -1037,6 +1037,7 @@ namespace SiemensMCPServer.Mcp
             var args = ParseJsonObject(argumentsJson, "argumentsJson");
             string op = (action ?? "").Trim().ToLowerInvariant();
 
+            LadV16BatchInput.Validate(op, args);
             if (op == "patch_source")
             {
                 string blockName = StrProp(args, "blockName", required: true).Trim();
@@ -1234,17 +1235,17 @@ namespace SiemensMCPServer.Mcp
                 var tagSpecs = new List<(string Name, string DataType, string Address, string Comment, bool? Acc, bool? Wrt, bool? Vis)>();
                 if (args.TryGetProperty("tags", out var tagsEl) && tagsEl.ValueKind == JsonValueKind.Array)
                 {
-                    if (tagsEl.GetArrayLength() > 2000) throw new ArgumentException("At most 2000 tags per batch_tags call.");
                     foreach (var t in tagsEl.EnumerateArray())
                     {
                         if (t.ValueKind != JsonValueKind.Object) throw new ArgumentException("Each tag entry must be an object.");
                         string tName = StrProp(t, "name", required: true).Trim();
                         string tType = StrProp(t, "dataType", required: true).Trim();
-                        string tAddr = StrProp(t, "address").Trim();
+                        string tAddr = LadV16BatchInput.Address(tName, tType, StrProp(t, "address").Trim());
                         string tCmt = StrProp(t, "comment");
-                        bool? acc = t.TryGetProperty("externalAccessible", out var aEl) && (aEl.ValueKind == JsonValueKind.True || aEl.ValueKind == JsonValueKind.False) ? (bool?)aEl.GetBoolean() : null;
-                        bool? wrt = t.TryGetProperty("externalWritable", out var wEl) && (wEl.ValueKind == JsonValueKind.True || wEl.ValueKind == JsonValueKind.False) ? (bool?)wEl.GetBoolean() : null;
-                        bool? vis = t.TryGetProperty("externalVisible", out var vEl) && (vEl.ValueKind == JsonValueKind.True || vEl.ValueKind == JsonValueKind.False) ? (bool?)vEl.GetBoolean() : null;
+                        bool? OptionalFlag(string key) => t.TryGetProperty(key, out var value) ? (bool?)value.GetBoolean() : null;
+                        bool? acc = OptionalFlag("externalAccessible");
+                        bool? wrt = OptionalFlag("externalWritable");
+                        bool? vis = OptionalFlag("externalVisible");
                         tagSpecs.Add((tName, tType, tAddr, tCmt, acc, wrt, vis));
                     }
                 }
@@ -1252,7 +1253,6 @@ namespace SiemensMCPServer.Mcp
                 var constSpecs = new List<(string Name, string DataType, string Value, string Comment)>();
                 if (args.TryGetProperty("constants", out var constEl) && constEl.ValueKind == JsonValueKind.Array)
                 {
-                    if (constEl.GetArrayLength() > 1000) throw new ArgumentException("At most 1000 user constants per batch_tags call.");
                     foreach (var c in constEl.EnumerateArray())
                     {
                         if (c.ValueKind != JsonValueKind.Object) throw new ArgumentException("Each constant entry must be an object.");
@@ -1281,6 +1281,11 @@ namespace SiemensMCPServer.Mcp
                 if (tableName.StartsWith("F_", StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException("Safety-prefixed tag table is read-only.");
                 var tagNames = new HashSet<string>(tagSpecs.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+                var constantNames = new HashSet<string>(constSpecs.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+                bool hasComments = tagSpecs.Any(t => t.Comment.Length != 0) || constSpecs.Any(c => c.Comment.Length != 0);
+                CultureInfo? commentCulture = hasComments
+                    ? LadV16BatchInput.CommentCulture(culture, project!.LanguageSettings.ActiveLanguages.Select(l => l.Culture.Name))
+                    : null;
                 void ValidateAddresses()
                 {
                     var ranges = new List<(char Area, long Start, long End, string Label, bool Batch)>();
@@ -1304,8 +1309,21 @@ namespace SiemensMCPServer.Mcp
                                 string.Equals(targetGroup, path, StringComparison.OrdinalIgnoreCase) &&
                                 string.Equals(tableName, table.Name, StringComparison.OrdinalIgnoreCase);
                             if (target) SafetyGuard.RequireNotSafety(table, op);
+                            bool sameUnit = string.Equals(unitName, unit, StringComparison.OrdinalIgnoreCase);
+                            if (sameUnit)
+                            {
+                                foreach (var constant in table.UserConstants)
+                                {
+                                    if (tagNames.Contains(constant.Name))
+                                        throw new ArgumentException($"PLC tag {constant.Name} conflicts with a user constant in {table.Name}.");
+                                    if (constantNames.Contains(constant.Name) && (!target || !overwrite))
+                                        throw new ArgumentException($"User constant already exists in {table.Name}: {constant.Name}.");
+                                }
+                            }
                             foreach (var tag in table.Tags)
                             {
+                                if (sameUnit && (constantNames.Contains(tag.Name) || !target && tagNames.Contains(tag.Name)))
+                                    throw new ArgumentException($"PLC symbol already exists in {table.Name}: {tag.Name}.");
                                 if (target && tagNames.Contains(tag.Name))
                                 {
                                     if (!overwrite) throw new ArgumentException("Tag already exists: " + tag.Name);
@@ -1314,7 +1332,8 @@ namespace SiemensMCPServer.Mcp
                                     if (!string.Equals(update.DataType, tag.DataTypeName, StringComparison.OrdinalIgnoreCase))
                                         throw new ArgumentException("Changing a tag type requires an explicit address.");
                                 }
-                                Add(tag.LogicalAddress ?? "", unit + "/" + path + "/" + table.Name + "." + tag.Name, false);
+                                Add(tag.LogicalAddress ?? "", string.Join("/", new[] { unit, path, table.Name + "." + tag.Name }
+                                    .Where(segment => !string.IsNullOrEmpty(segment))), false);
                             }
                         }
                         foreach (var sub in group.Groups) Visit(sub, path.Length == 0 ? sub.Name : path + "/" + sub.Name, unit, depth + 1);
@@ -1352,6 +1371,8 @@ namespace SiemensMCPServer.Mcp
                         unitName,
                         tagCount = tagSpecs.Count,
                         constantCount = constSpecs.Count,
+                        overwrite,
+                        commentCulture = commentCulture?.Name,
                         addressOverlapCheckPassed = true,
                         projectChanged = false
                     };
@@ -1359,8 +1380,6 @@ namespace SiemensMCPServer.Mcp
 
                 var scope = ResolvePlcScope(software, unitName);
                 int createdTags = 0, updatedTags = 0, createdConsts = 0, updatedConsts = 0;
-                CultureInfo? commentCulture = null;
-                commentCulture = CultureInfo.GetCultureInfo(culture);
 
                 using (var exclusive = portal!.ExclusiveAccess("TIA MCP batch PLC tags"))
                 using (var tx = exclusive.Transaction(project!, "Batch update PLC tag table " + tableName))
@@ -1396,7 +1415,7 @@ namespace SiemensMCPServer.Mcp
                         if (ts.Wrt.HasValue) tag.ExternalWritable = ts.Wrt.Value;
                         if (ts.Vis.HasValue) tag.ExternalVisible = ts.Vis.Value;
                         if (!string.IsNullOrEmpty(ts.Comment) && commentCulture != null)
-                            TrySetMultilingualComment(tag.Comment, commentCulture, ts.Comment);
+                            SetBatchComment(tag.Comment, commentCulture, ts.Comment);
                     }
 
                     foreach (var cs in constSpecs)
@@ -1417,7 +1436,7 @@ namespace SiemensMCPServer.Mcp
                             createdConsts++;
                         }
                         if (!string.IsNullOrEmpty(cs.Comment) && commentCulture != null)
-                            TrySetMultilingualComment(uc.Comment, commentCulture, cs.Comment);
+                            SetBatchComment(uc.Comment, commentCulture, cs.Comment);
                     }
 
                     if (exclusive.IsCancellationRequested || !tx.CanCommit)
@@ -1489,16 +1508,12 @@ namespace SiemensMCPServer.Mcp
             throw new ArgumentException("Unknown plc_patch_and_batch_tags action: " + action);
         }
 
-        private static void TrySetMultilingualComment(MultilingualText? mlText, CultureInfo culture, string value)
+        private static void SetBatchComment(MultilingualText? mlText, CultureInfo culture, string value)
         {
-            if (mlText == null) return;
-            try
-            {
-                var item = mlText.Items.FirstOrDefault(it => it.Language?.Culture?.Equals(culture) == true)
-                    ?? mlText.Items.FirstOrDefault();
-                if (item != null) item.Text = value;
-            }
-            catch { }
+            var item = mlText?.Items.FirstOrDefault(it => it.Language?.Culture?.Equals(culture) == true);
+            if (item == null)
+                throw new InvalidOperationException("未找到变量注释语言 " + culture.Name + "，已中止本次批量事务。");
+            item.Text = value;
         }
     }
 }

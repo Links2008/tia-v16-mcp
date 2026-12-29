@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
@@ -21,7 +20,7 @@ namespace SiemensMCPServer.Extensions
         internal sealed class TagEntry
         {
             [JsonRequired] public string Name { get; set; } = "";
-            public string DataType { get; set; } = "Bool";
+            public string DataType { get; set; } = "";
             [JsonRequired] public string Address { get; set; } = "";
             public string Comment { get; set; } = "";
             public bool ExternalAccessible { get; set; } = true;
@@ -70,7 +69,7 @@ namespace SiemensMCPServer.Extensions
                 {
                     tableName = new { type = "string", minLength = 1, maxLength = 128, description = "PLC 变量表名称（如 IO_Line1；严禁创建安全 F 变量表）。" },
                     culture = new { type = "string", maxLength = 32, @default = "zh-CN", description = "多语言注释区域代码（如 zh-CN / en-US）。" },
-                    csv = new { type = "string", maxLength = 2 * 1024 * 1024, description = "可选 CSV 变量清单（支持逗号/分号/制表符及中英文表头：符号/变量名、地址、数据类型、注释）。" },
+                    csv = new { type = "string", maxLength = 2 * 1024 * 1024, description = "可选 CSV 变量清单（支持逗号/分号/制表符、带引号的多行注释及中英文表头：符号/变量名、地址、数据类型、注释、ExternalAccessible、ExternalVisible、ExternalWritable）。" },
                     tags = new
                     {
                         type = "array",
@@ -84,7 +83,7 @@ namespace SiemensMCPServer.Extensions
                             properties = new
                             {
                                 name = new { type = "string", minLength = 1, maxLength = 128 },
-                                dataType = new { type = "string", maxLength = 128, @default = "Bool" },
+                                dataType = new { type = "string", maxLength = 128, description = "省略时按位、B、W、D、L 地址分别推断 Bool、Byte、Int、DInt、LInt。非整数请显式指定。" },
                                 address = new { type = "string", minLength = 1, maxLength = 64 },
                                 comment = new { type = "string", maxLength = 512 },
                                 externalAccessible = new { type = "boolean", @default = true },
@@ -112,6 +111,7 @@ namespace SiemensMCPServer.Extensions
                             }
                         }
                     },
+                    xmlChunkIndex = LadV16XmlChunks.IndexSchema, expectedXmlSha256 = LadV16XmlChunks.HashSchema,
                     strictOverlapCheck = new { type = "boolean", @default = true, description = "默认 true：检测到重复符号名或跨位宽物理地址重叠时直接阻断生成。" }
                 }
             };
@@ -137,112 +137,65 @@ namespace SiemensMCPServer.Extensions
             string trimmed = (raw ?? "").Trim();
             if (trimmed.Length == 0 || trimmed.Length > 64 || trimmed.Any(char.IsControl))
                 throw new ArgumentException("变量逻辑地址不能为空、超过 64 字符或包含控制字符。");
-            if (!trimmed.StartsWith("%", StringComparison.Ordinal))
-            {
-                char first = char.ToUpperInvariant(trimmed[0]);
-                if (first == 'I' || first == 'Q' || first == 'M')
-                    trimmed = "%" + trimmed;
-            }
+            if (LadV16ProductionAudit.TryParseMemoryBitRange(trimmed, out _, out _, out _))
+                return LadV16Io.NormalizeAddress(trimmed);
+            string key = trimmed.TrimStart('%').ToUpperInvariant();
+            if (key.Length == 0 || "IQMEA".IndexOf(key[0]) >= 0 || !trimmed.StartsWith("%", StringComparison.Ordinal))
+                throw new ArgumentException("变量逻辑地址不合法: " + trimmed + "。请指定完整地址，如 %I0.0、%QW2、%MD10，位号为 0..7。");
+            // Keep specialized TIA addresses opaque. No I/Q/M overlap check is possible for them.
             return trimmed;
         }
 
-        private static List<TagEntry> ParseTagsFromCsv(string csv)
+        internal static List<TagEntry> ParseTagsFromCsv(string csv,
+            Action<TagEntry, int, Func<string, string>>? configure = null)
         {
+            if (csv.Length > 2 * 1024 * 1024) throw new ArgumentException("CSV 最多支持 2097152 个字符。");
+            if (csv.IndexOf('\uFFFD') >= 0) throw new ArgumentException("CSV 含有替换字符，请检查原文件编码并转换为 UTF-8 后再生成。");
+            var rows = LadV16Io.ParseCsvRows(csv, 2049);
             var result = new List<TagEntry>();
-            if (string.IsNullOrWhiteSpace(csv)) return result;
-            string clean = csv.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n');
-            string[] lines = clean.Split('\n');
-            if (lines.Length == 0) return result;
+            if (rows.Count == 0) return result;
+            var first = rows[0].cols;
+            bool header = !(first.Length >= 2 && LadV16ProductionAudit.TryParseMemoryBitRange(first[1], out _, out _, out _))
+                && first.Any(c => LadV16Io.ColumnRole(c) is "symbol" or "address");
+            var columns = header ? LadV16Io.Columns(rows[0]) : new Dictionary<string, int>
+                { ["symbol"] = 0, ["address"] = 1, ["type"] = 2, ["comment"] = 3 };
+            if (!columns.ContainsKey("symbol") || !columns.ContainsKey("address"))
+                throw new ArgumentException("CSV 表头缺少必需的符号名（Name/符号）或地址（Address/地址）列。");
 
-            // 自动识别分隔符
-            string firstNonEmpty = lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? "";
-            int commas = firstNonEmpty.Count(c => c == ',');
-            int semis = firstNonEmpty.Count(c => c == ';');
-            int tabs = firstNonEmpty.Count(c => c == '\t');
-            char delim = semis > commas && semis >= tabs && semis > 0 ? ';'
-                : tabs > commas && tabs > semis && tabs > 0 ? '\t' : ',';
-
-            int nameCol = 0, addrCol = 1, typeCol = 2, commentCol = 3;
-            int startRow = 0;
-
-            var firstCols = SplitCsvLine(firstNonEmpty, delim);
-            bool looksLikeHeader = firstCols.Any(c =>
+            for (int r = header ? 1 : 0; r < rows.Count; r++)
             {
-                string k = c.Trim().ToLowerInvariant();
-                return k.Contains("name") || k.Contains("symbol") || k.Contains("tag") || k.Contains("符号") || k.Contains("变量") || k.Contains("名称")
-                    || k.Contains("addr") || k.Contains("地址");
-            });
-
-            if (looksLikeHeader)
-            {
-                nameCol = -1; addrCol = -1; typeCol = -1; commentCol = -1;
-                for (int i = 0; i < firstCols.Count; i++)
+                var (line, fields) = rows[r];
+                LadV16Io.CheckWidth(rows[r], header ? first.Length : 4);
+                string Field(string role) => columns.TryGetValue(role, out int i) && i < fields.Length ? fields[i] : "";
+                bool Flag(string role)
                 {
-                    string k = firstCols[i].Trim().ToLowerInvariant();
-                    if (nameCol < 0 && (k.Contains("name") || k.Contains("symbol") || k.Contains("tag") || k.Contains("符号") || k.Contains("变量") || k.Contains("名称"))) nameCol = i;
-                    else if (addrCol < 0 && (k.Contains("addr") || k.Contains("地址") || k.Contains("点位") || k.Contains("通道"))) addrCol = i;
-                    else if (typeCol < 0 && (k.Contains("type") || k.Contains("类型"))) typeCol = i;
-                    else if (commentCol < 0 && (k.Contains("comment") || k.Contains("desc") || k.Contains("note") || k.Contains("注释") || k.Contains("说明") || k.Contains("描述"))) commentCol = i;
+                    if (!columns.ContainsKey(role)) return true; // Preserve JSON tag defaults.
+                    return Field(role).ToLowerInvariant() switch
+                    {
+                        "1" or "true" or "yes" or "是" => true,
+                        "0" or "false" or "no" or "否" => false,
+                        _ => throw new ArgumentException($"CSV 第 {line} 行 {role} 需要明确的 true/false、1/0 或 是/否。")
+                    };
                 }
-                if (nameCol < 0 || addrCol < 0)
-                    throw new ArgumentException("CSV 表头缺少必需的符号名（Name/符号）或地址（Address/地址）列。");
-                startRow = Array.FindIndex(lines, l => !string.IsNullOrWhiteSpace(l)) + 1;
-            }
-
-            for (int r = startRow; r < lines.Length; r++)
-            {
-                if (string.IsNullOrWhiteSpace(lines[r])) continue;
-                var cols = SplitCsvLine(lines[r], delim);
-                string name = nameCol < cols.Count ? cols[nameCol].Trim() : "";
-                string addr = addrCol < cols.Count ? cols[addrCol].Trim() : "";
-                if (name.Length == 0 && addr.Length == 0) continue;
-                if (name.Length == 0 || addr.Length == 0)
-                    throw new ArgumentException("CSV 第 " + (r + 1) + " 行缺少变量名或地址。");
-                string dt = typeCol >= 0 && typeCol < cols.Count && !string.IsNullOrWhiteSpace(cols[typeCol])
-                    ? cols[typeCol].Trim()
-                    : InferDataTypeFromAddress(addr);
-                string comment = commentCol >= 0 && commentCol < cols.Count ? cols[commentCol].Trim() : "";
-                result.Add(new TagEntry
+                string name = Field("symbol"), address = Field("address");
+                if (name.Length == 0 || address.Length == 0)
+                    throw new ArgumentException($"CSV 第 {line} 行缺少变量名或地址。");
+                try { address = NormalizeAddress(address); }
+                catch (ArgumentException ex) { throw new ArgumentException($"CSV 第 {line} 行 {name}：{ex.Message}", ex); }
+                var entry = new TagEntry
                 {
-                    Name = name,
-                    Address = addr,
-                    DataType = dt,
-                    Comment = comment
-                });
+                    Name = name, Address = address, DataType = Field("type"), Comment = Field("comment"),
+                    ExternalAccessible = Flag("externalAccessible"), ExternalVisible = Flag("externalVisible"),
+                    ExternalWritable = Flag("externalWritable")
+                };
+                configure?.Invoke(entry, line, Field);
+                result.Add(entry);
             }
-
+            if (header && result.Count == 0) throw new ArgumentException("CSV 只有表头，没有变量。");
             return result;
         }
 
-        private static List<string> SplitCsvLine(string line, char delim)
-        {
-            var cols = new List<string>();
-            var cell = new StringBuilder();
-            bool inQuotes = false;
-            for (int i = 0; i < line.Length; i++)
-            {
-                char ch = line[i];
-                if (inQuotes)
-                {
-                    if (ch == '"')
-                    {
-                        if (i + 1 < line.Length && line[i + 1] == '"') { cell.Append('"'); i++; }
-                        else inQuotes = false;
-                    }
-                    else cell.Append(ch);
-                }
-                else
-                {
-                    if (ch == '"' && cell.Length == 0) inQuotes = true;
-                    else if (ch == delim) { cols.Add(cell.ToString()); cell.Clear(); }
-                    else cell.Append(ch);
-                }
-            }
-            cols.Add(cell.ToString());
-            return cols;
-        }
-
-        internal static (string xml, string sha256, int tagCount, int constantCount, List<OverlapConflict> conflicts) BuildXml(
+        internal static (string xml, string sha256, int tagCount, int constantCount, int conflictCount, List<OverlapConflict> conflicts) BuildXml(
             string tableName,
             IList<TagEntry> tags,
             IList<ConstantEntry>? constants = null,
@@ -267,6 +220,8 @@ namespace SiemensMCPServer.Extensions
 
             // 1. 重复符号名检测 + 物理地址跨位宽重叠检测
             var conflicts = new List<OverlapConflict>();
+            int conflictCount = 0;
+            const int maxConflictDetails = 64;
             var seenNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var bitRanges = new List<(string Name, string Address, char Area, long StartBit, long EndBit)>();
 
@@ -283,7 +238,8 @@ namespace SiemensMCPServer.Extensions
 
                 if (seenNames.TryGetValue(nm, out string? existingAddr))
                 {
-                    conflicts.Add(new OverlapConflict
+                    conflictCount++;
+                    if (conflicts.Count < maxConflictDetails) conflicts.Add(new OverlapConflict
                     {
                         Kind = "duplicate_symbol",
                         TagA = nm,
@@ -300,11 +256,13 @@ namespace SiemensMCPServer.Extensions
 
                 if (LadV16ProductionAudit.TryParseMemoryBitRange(addr, out char area, out long sBit, out long eBit))
                 {
+                    LadV16Io.RequireWidth(nm, dt, addr, eBit - sBit + 1);
                     foreach (var prev in bitRanges)
                     {
                         if (prev.Area == area && sBit <= prev.EndBit && prev.StartBit <= eBit)
                         {
-                            conflicts.Add(new OverlapConflict
+                            conflictCount++;
+                            if (conflicts.Count < maxConflictDetails) conflicts.Add(new OverlapConflict
                             {
                                 Kind = "memory_address_overlap",
                                 TagA = prev.Name,
@@ -329,7 +287,8 @@ namespace SiemensMCPServer.Extensions
                     throw new ArgumentException("用户常量值不能为空、超过 256 字符或包含控制字符: " + nm);
                 if (seenNames.TryGetValue(nm, out string? prevVal))
                 {
-                    conflicts.Add(new OverlapConflict
+                    conflictCount++;
+                    if (conflicts.Count < maxConflictDetails) conflicts.Add(new OverlapConflict
                     {
                         Kind = "duplicate_symbol",
                         TagA = nm,
@@ -345,12 +304,12 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            if (strictOverlapCheck && conflicts.Count > 0)
+            if (strictOverlapCheck && conflictCount > 0)
             {
-                throw new ArgumentException("变量表存在 " + conflicts.Count + " 处符号或物理地址重叠冲突，首条: " + conflicts[0].Message);
+                throw new ArgumentException("变量表存在 " + conflictCount + " 处符号或物理地址重叠冲突，首条: " + conflicts[0].Message);
             }
 
-            // 2. 构造与 TIA Portal V16 Openness 100% 对齐的 SW.Tags.PlcTagTable XML
+            // 2. 构造 V16 SW.Tags.PlcTagTable 候选，原生导入和编译另行验证。
             int nextId = 0;
             string NextId() => (nextId++).ToString("X", CultureInfo.InvariantCulture);
 
@@ -394,6 +353,7 @@ namespace SiemensMCPServer.Extensions
             {
                 string nm = c.Name.Trim();
                 string dt = string.IsNullOrWhiteSpace(c.DataType) ? "Int" : c.DataType.Trim();
+                if (dt.Length > 64 || dt.Any(char.IsControl)) throw new ArgumentException("用户常量数据类型不合法: " + nm);
                 string val = c.Value.Trim();
                 string comment = c.Comment ?? "";
                 if (comment.Length > 512) throw new ArgumentException("常量注释超过 512 字符: " + nm);
@@ -431,12 +391,13 @@ namespace SiemensMCPServer.Extensions
 
             string xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n" + doc.Root!.ToString(SaveOptions.None);
             string sha = TextListDocument.Hash(xml);
-            return (xml, sha, tagList.Count, constList.Count, conflicts);
+            return (xml, sha, tagList.Count, constList.Count, conflictCount, conflicts);
         }
 
         public static JsonElement Run(JsonElement args)
         {
             var input = ExtensionWire.Parse<Input>(args);
+            if (input.Tags == null || input.Constants == null || input.Csv == null) throw new ArgumentException("tags、constants 和 csv 不允许为 null，请省略未使用的参数。");
             var combinedTags = new List<TagEntry>();
             if (!string.IsNullOrWhiteSpace(input.Csv))
                 combinedTags.AddRange(ParseTagsFromCsv(input.Csv));
@@ -451,7 +412,8 @@ namespace SiemensMCPServer.Extensions
                 tableName = input.TableName.Trim(),
                 tagCount = built.tagCount,
                 constantCount = built.constantCount,
-                conflictCount = built.conflicts.Count,
+                conflictCount = built.conflictCount,
+                conflictsTruncated = built.conflictCount > built.conflicts.Count,
                 conflicts = built.conflicts.Select(c => new
                 {
                     kind = c.Kind,
@@ -464,7 +426,7 @@ namespace SiemensMCPServer.Extensions
                 sha256 = built.sha256,
                 xml = built.xml,
                 nativeCompileVerified = false,
-                nextStep = "可通过 plc_apply_engineering 导入至 p:TagTableGroup/p:TagTables（或在博途 V16 中导入核验），导入前已执行位级地址重叠预检。"
+                nextStep = built.conflictCount > 0 ? "存在冲突。请修正点表并重新生成，不要导入本次 XML。" : "检查冲突后，在原生模式用 plc_read_object 读取目标变量表集合指纹，再用 plc_preview_xml_import 预览。确认差异、获得授权后才用 plc_apply_object_plan 应用，并在副本中编译和回读。"
             });
         }
     }

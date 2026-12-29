@@ -81,6 +81,7 @@ namespace SiemensMCPServer.Extensions
                 required = new[] { "tableName", "entries" },
                 properties = new
                 {
+                    xmlChunkIndex = LadV16XmlChunks.IndexSchema, expectedXmlSha256 = LadV16XmlChunks.HashSchema,
                     tableName = new { type = "string", minLength = 1, maxLength = 128, description = "监控表名称（例如 Commissioning_Line1）。" },
                     culture = new { type = "string", maxLength = 32, @default = "zh-CN", description = "注释文本语言代码（如 zh-CN 或 en-US）。" },
                     entries = new
@@ -150,6 +151,8 @@ namespace SiemensMCPServer.Extensions
                 string kind = string.IsNullOrWhiteSpace(entry.Kind) ? "tag" : entry.Kind.Trim().ToLowerInvariant();
                 if (kind == "comment")
                 {
+                    if (!string.IsNullOrWhiteSpace(entry.Name) || !string.IsNullOrWhiteSpace(entry.Address))
+                        throw new ArgumentException("监控表第 " + (tagCount + commentCount + 1) + " 项为注释行，不能同时指定 name 或 address。");
                     commentCount++;
                     string text = entry.Comment ?? "";
                     if (text.Length > 512) throw new ArgumentException("监控表注释行超过 512 字符。");
@@ -170,6 +173,14 @@ namespace SiemensMCPServer.Extensions
                     throw new ArgumentException("监控表符号名称不合法。");
                 if (addr.Length > 64 || addr.Any(char.IsControl))
                     throw new ArgumentException("监控表地址不合法。");
+                string absolute = addr.Length > 0 ? addr : sym.StartsWith("%", StringComparison.Ordinal) ? sym : "";
+                if (absolute.Length > 0 && "IMQEA".IndexOf(char.ToUpperInvariant(absolute.TrimStart('%').FirstOrDefault())) >= 0)
+                {
+                    if (!LadV16ProductionAudit.TryParseMemoryBitRange(absolute, out _, out _, out _))
+                        throw new ArgumentException("监控表第 " + (tagCount + commentCount + 1) + " 项地址不合法 " + absolute + "。请使用明确的位号或字宽，例如 %M0.0 或 %MW10。");
+                    if (addr.Length > 0) addr = LadV16Io.NormalizeAddress(addr);
+                    else sym = LadV16Io.NormalizeAddress(sym);
+                }
                 string format = NormalizeDisplayFormat(entry.DisplayFormat);
 
                 var attrs = new XElement("AttributeList");
@@ -227,6 +238,7 @@ namespace SiemensMCPServer.Extensions
                 xml,
                 isForceTable = false,
                 nativeCompileVerified = false,
+                nextStep = "原生模式使用 plc_create_watch_table，传入完整 entriesJson 并先选择 dryRun=true 预览和核对目标站。",
                 note = "已生成标准 V16 SimaticML 监控表候选 XML（仅监控表，不含强制表）。可通过原生 plc_create_watch_table 或博途 Openness 导入。"
             });
         }

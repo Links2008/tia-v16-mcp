@@ -78,6 +78,8 @@ namespace SiemensMCPServer.Extensions
         public bool Preview { get; set; }
         public string SnapshotKind { get; set; } = "";
         public JsonElement InputSchema { get; set; }
+        // Schema elements are immutable. The public properties themselves remain writable for deserialization.
+        internal ExtensionOperation Copy() => (ExtensionOperation)MemberwiseClone();
         public bool IsCompatible(string module) => !string.IsNullOrEmpty(Name) && Name.Length <= 128 && InputSchema.ValueKind == JsonValueKind.Object
             && new[] { "local", "internal", "internalText", "classicXml", "unifiedObject", "plcSource", "plcRead", "projectRead", "projectTexts" }.Contains(Route)
             && (Route != "internalText" || module == "comfort" && Preview && SnapshotKind == "literalTextV1" && new[] { "edit_text_list", "change_text_list" }.Contains(Name))

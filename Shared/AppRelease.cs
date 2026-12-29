@@ -8,6 +8,11 @@ namespace SiemensMCPServer
 {
     internal static partial class AppRelease
     {
+        // Keep the engine's release identity stable for clients that check it independently.
+        public static string V16Adaptation { get; } = typeof(AppRelease).Assembly
+            .GetCustomAttributes(typeof(AssemblyMetadataAttribute), false).OfType<AssemblyMetadataAttribute>()
+            .FirstOrDefault(item => item.Key == "V16PluginVersion")?.Value ?? "source";
+
         public static string Canonical(string value)
         {
             if (value == null || value.Length > 64 || !Regex.IsMatch(value, "^[0-9]+\\.[0-9]+\\.[0-9]+\\z")) throw new ArgumentException("Use a three-part numeric app version.");

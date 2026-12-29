@@ -104,6 +104,23 @@ public class V16OptimizationTests
         Assert.Equal(new object[]{"detail","warning"},rows.Important().Take(2));
         Assert.Equal(47,rows.Count);
     }
+    [Theory]
+    [InlineData("No start screen defined or the start screen has been deleted.")]
+    [InlineData("A start screen has not been configured.")]
+    [InlineData("尚未组态起始画面。")]
+    public void PanelCompileProvidesOneActionWithoutReplacingNativeDiagnostics(string description)
+    {
+        var rows = new CompileMessages();
+        rows.Add("Information", description, true, description);
+        rows.Add("Error", "Other", true, "Compiling aborted (errors: 1; warnings: 0)");
+        Assert.Empty(rows.RecoveryActions());
+        rows.Add("Error", description, true, description);
+        rows.Add("Error", description, true, description);
+        var action = System.Text.Json.JsonSerializer.SerializeToElement(Assert.Single(rows.RecoveryActions()));
+        Assert.Equal("hmi_start_screen_missing", action.GetProperty("code").GetString());
+        Assert.True(action.GetProperty("requiresManualSelection").GetBoolean());
+        Assert.Equal(description, rows.Important()[1]);
+    }
     [Fact]
     public async Task HeartbeatEndsWhenTheOperationReturns()
     {

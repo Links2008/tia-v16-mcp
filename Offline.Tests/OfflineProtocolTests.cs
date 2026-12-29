@@ -119,6 +119,34 @@ public sealed class OfflineProtocolTests
         Error(await wire.Analyze(input), "JSON object");
     }
 
+    [Fact] public async Task SchemaAndAnalyzeSuggestTheSameKnownNameWithoutRunningIt()
+    {
+        await using var wire = await Wire.Create();
+        const string typo = "build_tag_tabel_v16";
+        Error(await wire.Call("siemens_offline_describe", new { operation = typo }), "build_tag_table_v16");
+        Error(await wire.Analyze("{}", typo), "build_tag_table_v16");
+        Error(await wire.Analyze("{}", new string('z', 3000)), "siemens_offline_catalog");
+    }
+
+    [Theory]
+    [InlineData("build_tag_table_v16", "{}", "$.tableName")]
+    [InlineData("build_tag_table_v16", "{\"tabelName\":\"Table\"}", "tableName")]
+    [InlineData("build_tag_table_v16", "{\"tableName\":\"Table\",\"tags\":[{\"name\":\"X\"}]}", "$.tags[0].address")]
+    [InlineData("build_tag_table_v16", "{\"tableName\":\"Table\",\"strictOverlapCheck\":\"false\"}", "boolean")]
+    [InlineData("build_tag_table_v16", "{\n  \"foo\":}", "第 2 行")]
+    [InlineData("build_tag_table_v16", "\"{}\"", "只序列化一次")]
+    [InlineData("inspect_text_list", "{}", "snapshot")]
+    [InlineData("inspect_text_list", "{\"snapshot\":0}", "snapshot")]
+    [InlineData("inspect_text_list", "{\"snapshot\":\"x\",\"maxItems\":\"20\"}", "maxItems")]
+    [InlineData("inspect_text_list", "{\"snapshot\":\"x\",\"offset\":-1}", "offset")]
+    public async Task InvalidInputIdentifiesTheProblemWithoutInternalTypes(string operation, string input, string expected)
+    {
+        await using var wire = await Wire.Create();
+        var response = await wire.Analyze(input, operation);
+        Error(response, expected);
+        Assert.DoesNotContain("SiemensMCPServer.Extensions.", response.ToString());
+    }
+
     [Fact] public async Task DuplicateKeysAlternateEnvelopesAndNativeNamesStayRejected()
     {
         await using var wire = await Wire.Create();

@@ -31,9 +31,23 @@ class EnvironmentTests(unittest.TestCase):
             self.assertFalse(result["nativeCompileVerified"])
             self.assertIn("TIA_NOT_FOUND", [x["code"] for x in result["issues"]])
 
+    def test_text_diagnostic_creates_no_installation_marker_or_files(self):
+        # On machines with V16 installed this exercises the success branch, too.
+        with tempfile.TemporaryDirectory(prefix="v16-status-") as temp:
+            env = dict(os.environ, LOCALAPPDATA=temp)
+            env.pop("SIEMENS_MCP_DISABLE_STAR_PROMPT", None)
+            result = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-File", str(SCRIPT)],
+                                    env=env, capture_output=True, timeout=30,
+                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            self.assertEqual(0, result.returncode, result.stderr.decode("utf-8", errors="replace"))
+            self.assertNotIn(b"github.com", result.stdout)
+            self.assertFalse((Path(temp) / "TIA-V16-MCP").exists())
+
     def test_empty_installation_reports_both_missing_api_files(self):
         with tempfile.TemporaryDirectory(prefix="tia-v16-check-") as temp:
             result = self.check_environment(Path(temp))
+            self.assertIn("PORTAL_EXE_MISSING", [item["code"] for item in result["issues"]])
+            self.assertFalse(result["portalExecutableFound"])
             self.assertEqual(2, len(result["assemblies"]))
             self.assertTrue(all(not a["validV16Assembly"] for a in result["assemblies"]))
             self.assertFalse(result["readyForBuild"])

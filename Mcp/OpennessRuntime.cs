@@ -74,6 +74,9 @@ namespace SiemensMCPServer.Mcp
             => Enqueue(() => EnsureSession().PreviewExtension(module, operation, targetId, path, fingerprint, Arguments(argumentsJson)), token);
 
         public Task<object> Versions(CancellationToken token) => Enqueue(() => (object)new {
+#if V16_COMBINED
+            v16Adaptation = AppRelease.V16Adaptation,
+#endif
             referencedApi = TiaPortalAssemblyResolver.ReferencedApiVersion,
             compatibleEngineeringVersions = TiaPortalAssemblyResolver.GetCompatibleEngineeringVersions(),
             selectedEngineeringVersion = TiaPortalAssemblyResolver.SelectedEngineeringVersion ?? requestedVersion,

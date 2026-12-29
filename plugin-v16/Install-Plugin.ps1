@@ -20,7 +20,7 @@ function Invoke-TiaCodexJson([string[]]$CliArgs) {
 $pluginId = 'tia-v16@links2008-tia'
 # Only query local registrations. A full plugin list can wait on unrelated remote marketplaces.
 $servers = @(Invoke-TiaCodexJson @('mcp','list','--json') | Where-Object { $_.name -eq 'tia-v16' })
-$homeDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }
+$homeDir = if ($env:CODEX_HOME) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:CODEX_HOME) } else { Join-Path $env:USERPROFILE '.codex' }
 $cache = [IO.Path]::GetFullPath((Join-Path $homeDir 'plugins\cache\links2008-tia\tia-v16')).TrimEnd('\') + '\'
 if ($servers.Count -gt 1 -or ($servers.Count -and (-not $servers[0].transport.cwd -or
     -not [IO.Path]::GetFullPath($servers[0].transport.cwd).StartsWith($cache,[StringComparison]::OrdinalIgnoreCase)))) {
@@ -53,11 +53,19 @@ $flags = if ($Mode -eq 'Native') { '--tia-version=V16' } else { '--offline' }
 $launchArgs = @($flags)
 if ($AllowWrites) { $launchArgs += '--allow-writes' }
 $utf8 = [Text.UTF8Encoding]::new($false)
-$market = Join-Path ([IO.Path]::GetFullPath($InstallRoot)) 'links2008-tia'
+$market = Join-Path ($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallRoot)) 'links2008-tia'
 $existing = @((Invoke-TiaCodexJson @('plugin','marketplace','list','--json')).marketplaces | Where-Object { $_.name -eq 'links2008-tia' })
 if ($existing.Count -and $existing[0].root -ne $market) { throw '该插件源已指向另一目录，请使用原安装位置。' }
 $subdir = 'plugins/' + $profile + '-' + [Guid]::NewGuid().ToString('N').Substring(0,12)
 $destination = Join-Path $market $subdir
+$catalogPath = Join-Path $market '.agents\plugins\marketplace.json'
+$previous = $null
+if (Test-Path -LiteralPath $catalogPath) {
+    $previous = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($previous.name -ne 'links2008-tia' -or @($previous.plugins).Count -ne 1 -or $previous.plugins[0].name -ne 'tia-v16') {
+        throw '目标位置已有其他插件清单。'
+    }
+}
 foreach ($file in $files) {
     if ($file.path -match '(^/|\\|:|(^|/)\.{1,2}(/|$))' -or -not $file.path) { throw '插件文件路径不合法。' }
     $source = Join-Path $PSScriptRoot $file.path
@@ -66,7 +74,8 @@ foreach ($file in $files) {
 if ($Mode -eq 'Native') {
     $envCheck = & (Join-Path $PSScriptRoot 'Test-V16Environment.ps1') -InstallRoot $TiaInstallRoot -Json | ConvertFrom-Json
     if (!$envCheck.readyForBuild -or !$envCheck.portalExecutableFound -or $envCheck.opennessGroup -eq 'absent') {
-        throw '未通过 V16 原生环境检查，请核对安装路径、PublicAPI 及 Openness 用户组。仍可使用离线模式。'
+        $details = @($envCheck.issues | ForEach-Object { $_.message }) -join ' '
+        throw "未通过 V16 原生环境检查，路径 $($envCheck.installRoot)。$details 请核对 Portal、PublicAPI 及 Openness 用户组。仍可使用离线模式。"
     }
     $policyPath = Join-Path $env:LOCALAPPDATA 'SiemensMCPServer\safeguards.json'
     if (Test-Path -LiteralPath $policyPath) {
@@ -84,37 +93,64 @@ if ($hosted) {
     $profile += '-ps'
     $launchArgs = @('-NoLogo','-NoProfile','-NonInteractive','-WindowStyle','Hidden','-File','./Start-LocalV16.ps1') + $launchArgs
 }
+# Prepare the exact profile before creating any new marketplace folders.
+$overrides = @{}
+if ($hosted) { $overrides['v16-api.path'] = $envCheck.publicApiDirectory }
+foreach ($name in @('mcp.json','.mcp.json','plugin.json','.codex-plugin/plugin.json')) {
+    $obj = Get-Content -LiteralPath (Join-Path $PSScriptRoot $name) -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($name -in @('mcp.json','.mcp.json')) {
+        $entry = $obj.mcpServers.'tia-v16'
+        $entry.args = $launchArgs
+        if ($hosted) { $entry.command = 'powershell.exe' }
+        elseif ($Mode -eq 'Native') {
+            # A user-selected or shortcut-only API location must also reach the actual server.
+            $entry | Add-Member -NotePropertyName env -NotePropertyValue @{ SIEMENS_MCP_V16_API_DIRECTORY = $envCheck.publicApiDirectory }
+        }
+    } else {
+        $obj.version = $obj.version + '-' + $profile
+        $pluginVersion = $obj.version
+    }
+    $overrides[$name] = $obj | ConvertTo-Json -Depth 12
+}
+
+function Test-TiaPluginPayload([string]$Root) {
+    foreach ($name in $overrides.Keys) {
+        $path = Join-Path $Root $name
+        if (![IO.File]::Exists($path) -or [IO.File]::ReadAllText($path) -cne $overrides[$name]) { return $false }
+    }
+    foreach ($item in $files) {
+        if ($overrides.ContainsKey($item.path)) { continue }
+        $path = Join-Path $Root $item.path
+        if (![IO.File]::Exists($path) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash -ne $item.sha256) { return $false }
+    }
+    return $true
+}
+if ($existing.Count -and $servers.Count -eq 1 -and $servers[0].enabled -and $previous -and
+    $previous.plugins[0].source.path -match '^\./plugins/(offline|native|write)(-ps)?-[0-9a-f]{12}$') {
+    $sourceRoot = Join-Path $market $previous.plugins[0].source.path
+    $cached = $servers[0].transport.cwd
+    $expected = if ($hosted) { 'powershell.exe' } else { Join-Path $cached 'server\SiemensMCPServer.Mcp.exe' }
+    if ($servers[0].transport.command -eq $expected -and ($servers[0].transport.args -join ' ') -eq ($launchArgs -join ' ') -and
+        (Test-TiaPluginPayload $sourceRoot) -and (Test-TiaPluginPayload $cached)) {
+        Write-Output "已安装 $pluginId ($profile)，版本与文件一致，保留当前插件源和缓存。"
+        return
+    }
+}
 foreach ($file in $files) {
     $target = Join-Path $destination $file.path
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
-    [IO.File]::Copy((Join-Path $PSScriptRoot $file.path), $target, $false)
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -ne $file.sha256) { throw ('复制校验失败 ' + $file.path) }
+    if (!$overrides.ContainsKey($file.path)) { [IO.File]::Copy((Join-Path $PSScriptRoot $file.path), $target, $false) }
 }
-if ($hosted) {
-    [IO.File]::WriteAllText((Join-Path $destination 'v16-api.path'), $envCheck.publicApiDirectory, $utf8)
+foreach ($name in $overrides.Keys) {
+    [IO.File]::WriteAllText((Join-Path $destination $name), $overrides[$name], $utf8)
 }
-foreach ($name in @('mcp.json','.mcp.json','plugin.json','.codex-plugin/plugin.json')) {
-    $filePath = Join-Path $destination $name
-    $obj = Get-Content -LiteralPath $filePath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($name -in @('mcp.json','.mcp.json')) {
-        $obj.mcpServers.'tia-v16'.args = $launchArgs
-        if ($hosted) { $obj.mcpServers.'tia-v16'.command = 'powershell.exe' }
-    } else {
-        $obj.version = $obj.version + '-' + $profile
-    }
-    [IO.File]::WriteAllText($filePath, ($obj | ConvertTo-Json -Depth 12), $utf8)
-}
-$catalogPath = Join-Path $market '.agents\plugins\marketplace.json'
+if (!(Test-TiaPluginPayload $destination)) { throw '复制校验失败。未切换当前插件。' }
 $catalog = Get-Content -LiteralPath (Join-Path $destination '.agents\plugins\marketplace.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $catalog.plugins[0].source.path = './' + $subdir
 [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($catalogPath))
 $pending = $catalogPath + '.' + [Guid]::NewGuid().ToString('N')
 [IO.File]::WriteAllText($pending, ($catalog | ConvertTo-Json -Depth 12), $utf8)
-if (Test-Path -LiteralPath $catalogPath) {
-    $previous = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($previous.name -ne 'links2008-tia' -or @($previous.plugins).Count -ne 1 -or $previous.plugins[0].name -ne 'tia-v16') {
-        throw '目标位置已有其他插件清单。'
-    }
+if ($previous) {
     [IO.File]::Replace($pending, $catalogPath, $pending + '.bak')
 } else { [IO.File]::Move($pending, $catalogPath) }
 try {
@@ -123,7 +159,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw '添加本地插件源失败。' }
     }
     $receipt = Invoke-TiaCodexJson @('plugin','add',$pluginId,'--json')
-    if ($receipt.pluginId -ne $pluginId -or $receipt.version -ne $obj.version) { throw 'Codex 插件安装回执异常。' }
+    if ($receipt.pluginId -ne $pluginId -or $receipt.version -ne $pluginVersion) { throw 'Codex 插件安装回执异常。' }
     $registered = @(Invoke-TiaCodexJson @('mcp','list','--json') | Where-Object { $_.name -eq 'tia-v16' -and $_.enabled })
     $installed = [IO.Path]::GetFullPath($receipt.installedPath).TrimEnd('\')
     $exe = Join-Path $installed 'server\SiemensMCPServer.Mcp.exe'

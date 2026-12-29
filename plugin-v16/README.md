@@ -17,7 +17,9 @@
 .\Install-Plugin.ps1 -Mode Native -AllowWrites
 ```
 
-安装后新建 Codex 会话。离线模式请助手调用 `siemens_offline_catalog`，原生模式调用 `tia_list_versions` 检查 `selectedEngineeringVersion` 和 `writesEnabled`。工具目录可用不代表工程已经获得访问授权。
+安装后新建 Codex 会话。离线模式请助手调用 `siemens_offline_catalog`，原生模式调用 `tia_list_versions` 检查 `selectedEngineeringVersion` 和 `writesEnabled`。检查 `v16Adaptation` 与包内 `v16-build.json` 的 `pluginVersion` 一致。工程访问还需要本机 Openness 授权。
+
+**升级前**请查看[点表、分片和工程复核](../docs/v16/ux-fixes.md)。现有设备数组可用 `namingMode="legacy"` 保持旧名称。更换顺控模板前请核对启动沿、停止和复位。改用新模式前保存获准保存的副本并结束旧会话。
 
 ## 为什么会出现授权窗口
 

@@ -79,9 +79,9 @@ def probe(cmd, native):
         assert {row["access"] for row in rows} == {"declaration","read","write","binding"}
         assert next(row for row in rows if row["access"]=="binding")["control"]=="TestValue"
         # 验证分片增量索引会话经由只读 TLS 桥接在 Offline 与 Native（多 Worker 亲和）双模式下均全通
-        def call_session(rid, payload):
+        def call_session(rid, payload, operation="xref_session_v16"):
             encoded = json.dumps(payload)
-            sargs = {"module":"plc","operation":"xref_session_v16","argumentsJson":encoded} if native else {"operation":"xref_session_v16","input":encoded}
+            sargs = {"module":"plc","operation":operation,"argumentsJson":encoded} if native else {"operation":operation,"input":encoded}
             res = request(rid,"tools/call",{"name":name,"arguments":sargs})["result"]
             assert not res.get("isError"), res
             out = res["structuredContent"]["result"]
@@ -95,7 +95,10 @@ def probe(cmd, native):
         assert {row["access"] for row in sq["page"]["items"]} == {"declaration","read","write","binding"}
         simp = call_session(15, {"action":"impact","sessionId":sid,"symbol":"BenchMid"})
         assert simp["counts"]["hmiBindings"] >= 1
-        assert call_session(16, {"action":"close","sessionId":sid})["closed"]
+        audit = call_session(16, {"sessionId":sid, "ioCsv":"Name,Address,Type\nBenchMid,%MW112,Int"}, "io_table_audit_v16")
+        assert audit["plcDeclaredCount"] > 0 and audit["counts"]["missingInPlcDeclarations"] == 0
+        assert call_session(17, {"sessionId":sid}, "production_safety_audit_v16")["sessionId"] == sid
+        assert call_session(18, {"action":"close","sessionId":sid})["closed"]
         print("Verified TLS MCP call, four reference roles, sharded xref session, five denied calls",flush=True)
     finally:
         proc.stdin.close()

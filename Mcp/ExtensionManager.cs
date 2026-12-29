@@ -395,12 +395,20 @@ namespace SiemensMCPServer.Mcp
                 throw new InvalidOperationException("Comfort text-list edits require worker 0.14.1+ for exact newline preservation. Update/reload the Comfort worker before creating a new preview.");
             return loaded.Worker.Call(operation, input);
         });
+        private static bool ReferencesSession(object input)
+        {
+            var args = input is JsonElement json ? json : ExtensionWire.Json(input);
+            // Use the same envelope as FeatureOperations.Execute, including nested extension calls.
+            if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty("arguments", out var nested)) args = nested;
+            return args.ValueKind == JsonValueKind.Object && args.TryGetProperty("sessionId", out var id)
+                && id.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(id.GetString());
+        }
         public object ExecuteLocal(string module, string operation, object input) => Read(() => {
             var loaded = Get(module);
             var descriptor = loaded.Worker.Hello.Operations.SingleOrDefault(o => o.Name == operation) ?? throw new ArgumentException("Unknown extension operation.");
             if (descriptor.Route != "local" || descriptor.Preview) throw new InvalidOperationException("Operation is no longer a local read; inspect its current schema before retrying.");
             // 会话型增量索引操作固定亲和到模块唯一主 Worker，确保多 Worker 池下跨调用命中同一内存索引。
-            var data = module == "plc" && operation == "xref_session_v16"
+            var data = module == "plc" && (operation == "xref_session_v16" || ReferencesSession(input))
                 ? loaded.Worker.Call(operation, input)
                 : loaded.Local.Call(operation, input);
             return (object)new { extension = Identity(module), data };

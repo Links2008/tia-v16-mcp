@@ -10,7 +10,24 @@ namespace SiemensMCPServer.Extensions
         private static ExtensionOperation Op(string name, string description, string route, bool preview, object schema, string snapshotKind = "") => new ExtensionOperation {
             Name = name, Description = description, Route = route, Preview = preview, InputSchema = LadV16Cpu.IsGenerator(name) ? LadV16Cpu.WithTarget(ExtensionWire.Json(schema)) : ExtensionWire.Json(schema), SnapshotKind = snapshotKind
         };
-        public static ExtensionOperation[] Describe(string module)
+        // Build the large, immutable schemas once per process, only for modules actually used.
+        private static readonly Lazy<ExtensionOperation[]> Project = new Lazy<ExtensionOperation[]>(() => BuildCatalog("project"));
+        private static readonly Lazy<ExtensionOperation[]> Comfort = new Lazy<ExtensionOperation[]>(() => BuildCatalog("comfort"));
+        private static readonly Lazy<ExtensionOperation[]> Unified = new Lazy<ExtensionOperation[]>(() => BuildCatalog("unified"));
+        private static readonly Lazy<ExtensionOperation[]> Plc = new Lazy<ExtensionOperation[]>(() => BuildCatalog("plc"));
+        private static ExtensionOperation[] Catalog(string module)
+        {
+            switch (module)
+            {
+                case "project": return Project.Value;
+                case "comfort": return Comfort.Value;
+                case "unified": return Unified.Value;
+                case "plc": return Plc.Value;
+                default: throw new ArgumentException("Unknown bundled extension module.");
+            }
+        }
+        public static ExtensionOperation[] Describe(string module) => Catalog(module).Select(op => op.Copy()).ToArray();
+        private static ExtensionOperation[] BuildCatalog(string module)
         {
             object xmlSchema = new { type = "object", required = new[] { "xml", "editable" }, properties = new { xml = new { type = "string" }, editable = new { type = "boolean" } } };
             switch (module)
@@ -60,7 +77,7 @@ namespace SiemensMCPServer.Extensions
                     Op("diagnose_lad_v16", "依据指纹匹配的 V16 LAD 和显式布尔采样解释常开/常闭、串并联条件；缺项、锁存、多写入与未知指令单独报告，不执行 PLC 扫描。", "local", false, LadV16AnalysisOperations.Schema("diagnose_lad_v16")),
                     Op("change_impact_lad_v16", "只读比较两版 LAD 块，追踪已知依赖及所提供的 HMI 静态绑定，给出尚未执行的复测建议；不证明运行安全或完整工程覆盖。", "local", false, LadV16AnalysisOperations.Schema("change_impact_lad_v16")),
                     Op("static_cross_references_v16", "Read-only V16 export cross references for LAD, SCL, PLC tags, DB, UDT and classic HMI. Supply resources with deviceId/path/xml. Explicit mappings join HMI connections to PLCs. No live access.", "local", false, LadV16CrossReferences.Schema()),
-                    Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
+                    Op("xref_session_v16", "Stateful read-only sharded/incremental V16 cross-reference index for large projects (10 MiB+ / hundreds of blocks). Actions: create, ingest, ingest_chunk, cancel_upload, remove, query, impact (BFS caller/callee/HMI impact graph), summary (multi-writers & unresolved calls), close. Pure in-memory, no filesystem or live access.", "local", false, LadV16CrossReferenceSession.Schema()),
                     Op("production_safety_audit_v16", "生产级只读静态安全门禁：检测多写冲突、Slice 位片写覆盖、安全块边界、孤儿置位、S7-GRAPH 死步、绝对地址硬编码、缺失网络标题与 HMI 绑定断链，可选输出可打印 HTML 验收报告。", "local", false, LadV16ProductionAudit.Schema()),
                     Op("plan_plcsim_v16", "规划原机或 V4.4 独立逻辑回归，检查双目标静态约束。", "local", false, LadV16Cpu.SimulationSchema("plan_plcsim_v16")),
                     Op("diagnose_plcsim_v16", "按固件、阶段和真实报错分类仿真失败原因。", "local", false, LadV16Cpu.SimulationSchema("diagnose_plcsim_v16")),
@@ -97,7 +114,17 @@ namespace SiemensMCPServer.Extensions
         }
         public static JsonElement Execute(string module, string operation, JsonElement input)
         {
-            if (!Describe(module).Any(o => o.Name == operation)) throw new ArgumentException("Unknown extension operation.");
+            var descriptor = Catalog(module).FirstOrDefault(o => o.Name == operation) ?? throw new ArgumentException("Unknown extension operation.");
+            if (input.ValueKind != JsonValueKind.Object) throw new ArgumentException("Extension input must be a JSON object.");
+            try { return ExecuteCore(module, operation, input); }
+            catch (JsonException ex) when (operation.EndsWith("_v16", StringComparison.Ordinal))
+            {
+                var args = input.TryGetProperty("arguments", out var nested) ? nested : input;
+                throw new JsonException(ExtensionArguments.Explain(operation, args, descriptor.InputSchema, ex));
+            }
+        }
+        private static JsonElement ExecuteCore(string module, string operation, JsonElement input)
+        {
             if (module == "project" && new[] { "read_translation_units", "edit_project_texts" }.Contains(operation)) return ProjectTranslationOperations.Execute(operation, input);
             if (module == "project") return operation == "list_libraries" || operation == "browse_library"
                 ? LibraryInspectionOperations.Execute(operation, input) : ProjectTextOperations.Execute(operation, input);
@@ -118,14 +145,15 @@ namespace SiemensMCPServer.Extensions
             if (module == "plc" && operation == "verify_plcsim_cases_v16") return LadV16CaseReview.Run(args);
             if (module == "plc" && operation == "io_table_audit_v16") return LadV16ProductionTools.RunIoAudit(args);
             if (module == "plc" && operation == "baseline_drift_audit_v16") return LadV16ProductionTools.RunBaselineDrift(args);
-            if (module == "plc" && operation == "build_watch_table_v16") return LadV16WatchTable.Run(args);
+            if (module == "plc" && operation == "build_watch_table_v16") return LadV16XmlChunks.Generate(args, LadV16WatchTable.Run);
             if (module == "plc" && operation == "hardware_network_audit_v16") return ExtensionWire.Json(LadV16HardwareAudit.Audit(args));
             if (module == "plc" && operation == "lint_scl_v16") return LadV16Cpu.Generate(operation, args, LadV16SclLinter.Run);
             if (module == "plc" && operation == "compile_lad_dsl_v16") return LadV16Cpu.Generate(operation, args, LadV16DslCompiler.Run);
-            if (module == "plc" && operation == "build_tag_table_v16") return LadV16Cpu.Generate(operation, args, LadV16TagTableBuilder.Run);
-            if (module == "plc" && operation == "expand_plc_template_v16") return LadV16Cpu.Generate(operation, args, LadV16Scaffolder.Run);
+            if (module == "plc" && operation == "build_tag_table_v16") return LadV16XmlChunks.Generate(args,
+                clean => LadV16Cpu.Generate(operation, clean, LadV16TagTableBuilder.Run));
+            if (module == "plc" && operation == "expand_plc_template_v16") return LadV16Scaffolder.Deliver(args);
             if (module == "plc" && operation == "decompile_lad_to_scl_v16") return LadV16Decompiler.Run(args);
-            if (module == "plc" && operation == "build_hmi_from_plc_v16") return LadV16HmiBridgeBuilder.Run(args);
+            if (module == "plc" && operation == "build_hmi_from_plc_v16") return LadV16XmlChunks.Generate(args, LadV16HmiBridgeBuilder.Run);
             if (module == "plc" && operation == "generate_plc_docs_v16") return LadV16DocGenerator.Run(args);
             if (module == "plc" && operation == "plan_symbol_refactor_v16") return LadV16SymbolRefactor.Run(args);
             if (module == "plc" && LadV16AnalysisOperations.Supports(operation)) return LadV16AnalysisOperations.Run(operation, args);

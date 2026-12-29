@@ -28,6 +28,9 @@ namespace SiemensMCPServer.Extensions
             public string Culture { get; set; } = "zh-CN";
             public string NamePrefix { get; set; } = "";
             public string SessionId { get; set; } = "";
+            public string PlcId { get; set; } = "";
+            public int AlarmOffset { get; set; }
+            public int AlarmLimit { get; set; } = 128;
             public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
             public string[] FilterSymbols { get; set; } = Array.Empty<string>();
             public Dictionary<string, int[]> ArrayIndices { get; set; } = new Dictionary<string, int[]>();
@@ -63,6 +66,10 @@ namespace SiemensMCPServer.Extensions
                     addressAccessMode = new { type = "string", @enum = new[] { "Symbolic", "Absolute" }, @default = "Symbolic", description = "访问模式：Symbolic（符号寻址，推荐 S7-1200/1500）或 Absolute（绝对地址）。" },
                     culture = new { type = "string", maxLength = 32, @default = "zh-CN" },
                     namePrefix = new { type = "string", maxLength = 64, description = "可选 HMI 变量名前缀（如 L1_）。" },
+                    plcId = new { type = "string", minLength = 1, maxLength = 512, description = "多站会话中选择此连接对应的 PLC deviceId。省略时要求只有一台 PLC。" },
+                    xmlChunkIndex = LadV16XmlChunks.IndexSchema, expectedXmlSha256 = LadV16XmlChunks.HashSchema,
+                    alarmOffset = new { type = "integer", minimum = 0, @default = 0 },
+                    alarmLimit = new { type = "integer", minimum = 1, maximum = 256, @default = 128, description = "离散报警建议的分页大小。使用 alarmPage.nextOffset 继续，生成的 XML 保持不变。" },
                     sessionId = new { type = "string", maxLength = 64, description = "可选：直接引用 xref_session_v16 会话 ID 提取 PLC 声明。" },
                     resources = new
                     {
@@ -77,7 +84,7 @@ namespace SiemensMCPServer.Extensions
                             properties = new { deviceId = name, path = name, xml = new { type = "string", maxLength = 4194304 } }
                         }
                     },
-                    filterSymbols = new { type = "array", maxItems = 512, items = new { type = "string", maxLength = 256 }, description = "可选：仅导出匹配这些前缀或精确符号的变量（如 DB_Motor、StartBtn）。" },
+                    filterSymbols = new { type = "array", minItems = 1, maxItems = 512, items = new { type = "string", minLength = 1, maxLength = 256 }, description = "仅导出精确符号或其子成员（如 DB_Motor、StartBtn）。省略以选择全部，空筛选和未匹配的名称会报错。" },
                     arrayIndices = new { type = "object", description = "Explicit GlobalDB array indices by exact symbol, e.g. DB_Line.Ready. Symbolic mapping only.",
                         additionalProperties = new { type = "array", minItems = 1, maxItems = 128, items = new { type = "integer" } } },
                     skipOffset = new { type = "integer", minimum = 0, description = "Offset in each skipped list. The candidate XML stays the same." },
@@ -92,6 +99,13 @@ namespace SiemensMCPServer.Extensions
             var input = ExtensionWire.Parse<Input>(args);
             if (input.SkipOffset < 0 || input.SkipLimit < 1 || input.SkipLimit > 256)
                 throw new ArgumentException("skipOffset >= 0, skipLimit = 1..256");
+            if (input.AlarmOffset < 0 || input.AlarmLimit < 1 || input.AlarmLimit > 256)
+                throw new ArgumentException("alarmOffset >= 0, alarmLimit = 1..256");
+            if (args.TryGetProperty("plcId", out _) && (string.IsNullOrWhiteSpace(input.PlcId) || input.PlcId.Length > 512))
+                throw new ArgumentException("plcId 必须为非空的 PLC deviceId。");
+            if (args.TryGetProperty("filterSymbols", out _) && (input.FilterSymbols == null || input.FilterSymbols.Length == 0 ||
+                input.FilterSymbols.Any(k => string.IsNullOrWhiteSpace(k) || k.Length > 256 || k.Any(char.IsControl))))
+                throw new ArgumentException("filterSymbols 包含空白、超长或无效的筛选条件。如需全部变量，请省略该字段。");
             string tableName = (input.HmiTableName ?? "").Trim();
             string connName = (input.ConnectionName ?? "").Trim();
             if (tableName.Length == 0 || tableName.Length > 128 || tableName.Any(c => char.IsControl(c) || "\\/:*?\"<>|".IndexOf(c) >= 0))
@@ -106,30 +120,45 @@ namespace SiemensMCPServer.Extensions
             string culture = string.IsNullOrWhiteSpace(input.Culture) ? "zh-CN" : input.Culture.Trim();
             CultureInfo.GetCultureInfo(culture);
 
+            var sessionGaps = Array.Empty<string>();
             var parsedList = new List<LadV16CrossReferences.ParsedResource>();
             if (!string.IsNullOrWhiteSpace(input.SessionId))
             {
-                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out var snap, out _))
+                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out var snap, out _, out sessionGaps))
                     throw new ArgumentException("找不到指定会话或会话已过期: " + input.SessionId);
                 parsedList.AddRange(snap);
             }
             int nodeCounter = 0;
             foreach (var r in input.Resources ?? Array.Empty<LadV16CrossReferences.Resource>())
             {
-                if (r == null || string.IsNullOrWhiteSpace(r.Xml)) continue;
+                if (r == null || string.IsNullOrWhiteSpace(r.Xml)) throw new ArgumentException("Every resource must include non-empty V16 XML.");
                 parsedList.Add(LadV16CrossReferences.ParseResource(r, 4 * 1024 * 1024, 250_000, ref nodeCounter));
             }
             if (parsedList.Count == 0)
                 throw new ArgumentException("请通过 resources 或 sessionId 提供至少 1 份 PLC GlobalDB 或 PlcTagTable XML。");
 
+            if (input.PlcId.Length != 0)
+            {
+                parsedList.RemoveAll(r => !string.Equals(r.DeviceId, input.PlcId.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (!parsedList.Any(r => !r.IsHmi && (r.Kind == "PlcTagTable" || r.Kind == "GlobalDB")))
+                    throw new ArgumentException("找不到 plcId 指定站的 PlcTagTable 或 GlobalDB，请核对 deviceId。");
+            }
             if (parsedList.Where(r => !r.IsHmi && (r.Kind == "PlcTagTable" || r.Kind == "GlobalDB"))
                 .Select(r => r.DeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
-                throw new ArgumentException("每个 HMI 连接只能映射一台 PLC，请分开提供资源。");
-            var filters = (input.FilterSymbols ?? Array.Empty<string>()).Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()).ToArray();
+                throw new ArgumentException("每个 HMI 连接只能映射一台 PLC，请指定 plcId 或分开提供资源。");
+            var filters = input.FilterSymbols.Select(s => s.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var unmatched = new HashSet<string>(filters, StringComparer.OrdinalIgnoreCase);
             bool MatchesFilter(string sym)
             {
                 if (filters.Length == 0) return true;
-                return filters.Any(f => LadV16CrossReferences.MatchesSymbol(f, sym, false));
+                bool match = false;
+                foreach (string filter in filters)
+                {
+                    if (!LadV16CrossReferences.MatchesSymbol(filter, sym)) continue;
+                    unmatched.Remove(filter);
+                    match = true;
+                }
+                return match;
             }
 
             if (input.ArrayIndices == null || input.ArrayIndices.Count > 128 ||
@@ -145,10 +174,11 @@ namespace SiemensMCPServer.Extensions
             var controllerSymbols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool CanExpose(LadV16CrossReferences.ParsedResource res, string symbol)
             {
+                if (string.IsNullOrWhiteSpace(symbol)) throw new ArgumentException("PLC symbol is empty: " + res.Path);
+                if (!controllerSymbols.Add(symbol)) throw new ArgumentException("Duplicate PLC symbol: " + symbol);
                 if (res.HmiExcluded.Contains(symbol)) { hidden.Add(symbol); return false; }
                 if (symbol.Split('.').Any(k => k.Trim('"').StartsWith("F_", StringComparison.OrdinalIgnoreCase)))
                 { skippedSafety.Add(symbol); return false; }
-                if (!controllerSymbols.Add(symbol)) throw new ArgumentException("Duplicate PLC symbol: " + symbol);
                 return true;
             }
 
@@ -228,6 +258,9 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
+            if (unmatched.Count != 0)
+                throw new ArgumentException("filterSymbols 有 " + unmatched.Count + " 项未匹配到声明，请检查符号或 plcId。" +
+                    string.Join("、", unmatched.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Take(6)));
             if (pendingArrays.Count != 0)
                 throw new ArgumentException("Selected array is absent, excluded or inaccessible: " + pendingArrays.First());
             var largest = Math.Max(skippedSafety.Count, Math.Max(skippedUnsupported.Count, hidden.Count));
@@ -238,6 +271,7 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("未从提供的 PLC 资源中提取到可映射至 HMI 的非安全标量/字符串变量。");
             if (candidates.Count == 0)
                 return ExtensionWire.Json(new {
+                    sessionLimitationCount = sessionGaps.Length, sessionLimitations = sessionGaps.Take(32).ToArray(),
                     candidateAvailable = false, tagCount = 0, skipPage,
                     skippedSafetyCount = skippedSafety.Count,
                     skippedSafety = skippedSafety.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
@@ -317,17 +351,19 @@ namespace SiemensMCPServer.Extensions
 
             // 可选生成离散报警位映射表（针对 Word 类型报警字）
             var discreteAlarms = new List<object>();
+            int totalAlarms = 0;
             if (input.IncludeAlarmsFromWordArrays)
             {
-                int alarmNo = 1;
                 foreach (var c in candidates.Where(x => string.Equals(x.PlcDataType, "Word", StringComparison.OrdinalIgnoreCase) &&
                     (x.HmiName.IndexOf("Alarm", StringComparison.OrdinalIgnoreCase) >= 0 || x.HmiName.IndexOf("Fault", StringComparison.OrdinalIgnoreCase) >= 0)))
                 {
                     for (int bit = 0; bit < 16; bit++)
                     {
+                        totalAlarms++;
+                        if (totalAlarms <= input.AlarmOffset || discreteAlarms.Count >= input.AlarmLimit) continue;
                         discreteAlarms.Add(new
                         {
-                            alarmId = alarmNo++,
+                            alarmId = totalAlarms,
                             triggerTag = c.HmiName,
                             triggerBit = bit,
                             alarmClass = "Errors",
@@ -344,6 +380,7 @@ namespace SiemensMCPServer.Extensions
                 hmiTableName = tableName,
                 connectionName = connName,
                 acquisitionCycle = cycle,
+                sessionLimitationCount = sessionGaps.Length, sessionLimitations = sessionGaps.Take(32).ToArray(),
                 candidateAvailable = true,
                 tagCount = candidates.Count,
                 skipPage,
@@ -354,6 +391,11 @@ namespace SiemensMCPServer.Extensions
                 skippedInaccessibleCount = hidden.Count,
                 skippedInaccessible = hidden.Skip(input.SkipOffset).Take(input.SkipLimit).ToArray(),
                 discreteAlarmSuggestions = discreteAlarms.ToArray(),
+                alarmPage = new {
+                    total = totalAlarms, offset = input.AlarmOffset, limit = input.AlarmLimit,
+                    hasMore = (long)input.AlarmOffset + discreteAlarms.Count < totalAlarms,
+                    nextOffset = (long)input.AlarmOffset + discreteAlarms.Count < totalAlarms ? (int?)(input.AlarmOffset + discreteAlarms.Count) : null
+                },
                 sha256 = TextListDocument.Hash(xml),
                 xml,
                 nativeCompileVerified = false,

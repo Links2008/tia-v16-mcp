@@ -8,13 +8,17 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
 
 
-def check_status(transport, env, writes):
+def check_status(transport, env, writes, version):
+    api = (transport.get("env") or {}).get("SIEMENS_MCP_V16_API_DIRECTORY")
+    if api:
+        env = dict(env, SIEMENS_MCP_V16_API_DIRECTORY=api)
     # Discovery alone can succeed even when the first Siemens API binding fails.
     with subprocess.Popen([transport["command"], *transport["args"]], cwd=transport["cwd"],
                           env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -53,8 +57,32 @@ def check_status(transport, env, writes):
                 data = data.get("result", data)
                 if tool == "tia_list_versions":
                     assert data["selectedEngineeringVersion"] == "V16" and data["writesEnabled"] == writes
+                    assert data["v16Adaptation"] == version
                 else:
                     assert data["attached"] is False
+            # A second process handles stateless work. All consumers must still find the primary's index.
+            def read(rid, operation, **args):
+                result = send(rid, "tools/call", name="tia_read_extension",
+                              arguments=dict(module="plc", operation=operation, argumentsJson=json.dumps(args)))
+                assert not result.get("isError"), result
+                data = json.loads(result["content"][0]["text"])
+                return data.get("result", data)["data"]
+
+            session = "xref_session_v16"
+            sid = read(5, session, action="create")["sessionId"]
+            table = read(6, "build_tag_table_v16", tableName="Bench",
+                         tags=[dict(name="Start", address="%I0.0", dataType="Bool")])
+            resources = [dict(deviceId="PLC", path="Tags.xml", xml=table["xml"])]
+            assert read(7, session, action="ingest", sessionId=sid, resources=resources)["added"] == 1
+            io = read(8, "io_table_audit_v16", sessionId=sid, ioCsv="Name,Address,Type\nStart,I0.0,Bool")
+            assert io["plcDeclaredCount"] == 1 and not io["counts"]["missingInPlcDeclarations"]
+            assert read(9, "production_safety_audit_v16", sessionId=sid)["sessionId"] == sid
+            assert read(10, "generate_plc_docs_v16", sessionId=sid)["summary"]["ioTagCount"] == 1
+            assert read(11, "plan_symbol_refactor_v16", sessionId=sid, oldSymbol="Start",
+                        newSymbol="Enable")["declarationCount"] == 1
+            assert read(12, "build_hmi_from_plc_v16", sessionId=sid, hmiTableName="WinCC",
+                        connectionName="Link")["tagCount"] == 1
+            assert read(13, session, action="close", sessionId=sid)["closed"]
             proc.stdin.close()
             assert proc.wait(timeout=15) == 0
         finally:
@@ -63,6 +91,20 @@ def check_status(transport, env, writes):
 
 
 def run(root, args):
+    package = args.package.resolve()
+    info = json.loads((package / "v16-build.json").read_text(encoding="utf-8-sig"))
+    version = info["pluginVersion"]
+    assert version == info["adaptationVersion"]
+    assert isinstance(info["profiles"], list) and info["defaultProfile"] in info["profiles"]
+    if "sourceCommit" in info:
+        assert re.fullmatch("[0-9a-f]{40,64}", info["sourceCommit"])
+        assert isinstance(info.get("sourceModified", False), bool)
+    for page in [package / "README.md", *(package / "v16").glob("*.md")]:
+        for url in re.findall(r"\]\(([^)]+)\)", page.read_text(encoding="utf-8-sig")):
+            if url.startswith(("https:", "http:", "#", "mailto:")):
+                continue
+            target = (page.parent / url.split("#", 1)[0]).resolve()
+            assert target.is_relative_to(package) and target.exists(), (page.name, url)
     home = root / "codex"
     home.mkdir()
     env = dict(os.environ, CODEX_HOME=str(home))
@@ -91,18 +133,32 @@ def run(root, args):
         print("Installed", Path(transport["cwd"]).name, flush=True)
         return transport
 
-    assert install()["args"] == ["--offline"]
+    offline = install()
+    assert offline["args"] == ["--offline"]
+    assert "SIEMENS_MCP_V16_API_DIRECTORY" not in (offline.get("env") or {})
+    market = root / "插件 test/links2008-tia"
+    initial = (market / ".agents/plugins/marketplace.json").read_bytes()
+    copies = set((market / "plugins").iterdir())
+    assert install()["cwd"] == offline["cwd"]
+    assert (market / ".agents/plugins/marketplace.json").read_bytes() == initial
+    assert set((market / "plugins").iterdir()) == copies
     if args.native or args.hosted:
         direct = install("-Mode", "Native")
         assert direct["args"] == ["--tia-version=V16"]
-        check_status(direct, env, False)
+        profile = json.loads((Path(direct["cwd"]) / ".mcp.json").read_text("utf-8"))
+        api = profile["mcpServers"]["tia-v16"]["env"]["SIEMENS_MCP_V16_API_DIRECTORY"]
+        assert (Path(api) / "Siemens.Engineering.dll").is_file()
+        assert "SIEMENS_MCP_V16_API_DIRECTORY" in direct["env"]
+        # The CLI may redact environment values in list output. Execute the cached profile.
+        direct["env"] = profile["mcpServers"]["tia-v16"]["env"]
+        check_status(direct, env, False, version)
     if args.hosted:
         hosted = install("-Mode", "Native", "-NativeHost", "PowerShell", "-AllowWrites")
         assert hosted["command"] == "powershell.exe"
-        check_status(hosted, env, True)
+        check_status(hosted, env, True, version)
         upgrade = install("-Mode", "Native")
         assert upgrade["command"] == "powershell.exe" and "--allow-writes" not in upgrade["args"]
-        check_status(upgrade, env, False)
+        check_status(upgrade, env, False, version)
         assert install("-Mode", "Native", "-NativeHost", "Direct")["args"] == direct["args"]
 
     config.write_text('[mcp_servers.tia-v16]\ncommand = "fixture"\n', encoding="utf8")

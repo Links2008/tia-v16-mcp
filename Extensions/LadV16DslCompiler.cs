@@ -336,7 +336,7 @@ namespace SiemensMCPServer.Extensions
                     xml,
                     selfCheckedByLadV16Document = true,
                     nativeCompileVerified = false,
-                    nextStep = "已通过离线 V16 FlgNet/v4 拓扑与端口自检；请通过 plc_apply_engineering 导入并在 TIA Portal V16 中编译核验。"
+                    nextStep = "已通过离线 V16 FlgNet/v4 拓扑与端口自检；原生模式用 plc_read_object 获取目标集合指纹，plc_preview_xml_import 预览差异。获授权后再用 plc_apply_object_plan 应用，并在 V16 副本中编译和回读。"
                 });
             }
 
@@ -355,7 +355,7 @@ namespace SiemensMCPServer.Extensions
                 inspection = verified.Inspect(),
                 selfCheckedByLadV16Document = true,
                 nativeCompileVerified = false,
-                nextStep = "已通过离线 V16 FlgNet/v4 拓扑与端口自检；请通过 plc_apply_engineering 导入并在 TIA Portal V16 中编译核验。"
+                nextStep = "已通过离线 V16 FlgNet/v4 拓扑与端口自检；原生模式用 plc_read_object 获取目标集合指纹，plc_preview_xml_import 预览差异。获授权后再用 plc_apply_object_plan 应用，并在 V16 副本中编译和回读。"
             });
         }
 

@@ -470,9 +470,10 @@ namespace SiemensMCPServer.Tests
         [InlineData("Real", "%MW10")]
         public void RejectWinCcAbsoluteAddressesThatCannotBeCompiled(string type, string address)
         {
-            string xml = Exec("build_tag_table_v16", new {
-                tableName = "Test", tags = new[] { new { name = "Value", address, dataType = type } }
-            }).GetProperty("xml").GetString()!;
+            // An externally supplied export can be inconsistent even though our own builder now rejects it.
+            string xml = $"<Document><Engineering version='V16'/><SW.Tags.PlcTagTable ID='0'><AttributeList><Name>Test</Name></AttributeList>" +
+                $"<ObjectList><SW.Tags.PlcTag ID='1'><AttributeList><Name>Value</Name><LogicalAddress>{address}</LogicalAddress>" +
+                $"<DataTypeName>{type}</DataTypeName></AttributeList></SW.Tags.PlcTag></ObjectList></SW.Tags.PlcTagTable></Document>";
             var ex = Assert.Throws<ArgumentException>(() => Exec("build_hmi_from_plc_v16", new {
                 hmiTableName = "External", connectionName = "BenchLink", addressAccessMode = "Absolute",
                 resources = new[] { new { deviceId = "P1", path = "Tags.xml", xml } }

@@ -148,12 +148,13 @@ namespace SiemensMCPServer.Extensions
         private static readonly HashSet<string> WideTypes = new HashSet<string>(
             new[] { "LInt", "ULInt", "LWord", "LTime", "LDT", "LTOD", "LTime_Of_Day", "LDate_And_Time" },
             StringComparer.OrdinalIgnoreCase);
-        private static readonly Regex Marker = new Regex(@"\A%?M([BWD]?)([0-9]+)(?:\.([0-9]+))?\z",
+        private static readonly Regex Marker = new Regex(@"\A%?M([XBWDL]?)([0-9]+)(?:\.([0-9]+))?\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(150));
 
         private sealed class Review
         {
             internal readonly SortedSet<string> Issues = new SortedSet<string>(StringComparer.Ordinal);
+            internal readonly List<object> MarkerOverruns = new List<object>();
             private readonly bool basic, legacy;
             private readonly int? markerBytes;
             internal readonly string Id;
@@ -195,11 +196,18 @@ namespace SiemensMCPServer.Extensions
                 var match = Marker.Match(value.Trim());
                 if (!match.Success) return;
                 string size = match.Groups[1].Value.ToUpperInvariant();
-                int bytes = size == "D" ? 4 : size == "W" ? 2 : 1;
-                if (match.Groups[3].Success && (size.Length != 0 || !int.TryParse(match.Groups[3].Value, out int bit) || bit > 7))
+                bool bitAddress = size == "" || size == "X";
+                if (match.Groups[3].Success && (!bitAddress || match.Groups[3].Length != 1 ||
+                    !int.TryParse(match.Groups[3].Value, out int bit) || bit > 7))
                     Issues.Add("invalid_bit:" + value);
-                if (markerBytes.HasValue && (!int.TryParse(match.Groups[2].Value, out int offset) || offset > markerBytes.Value - bytes))
+                if (bitAddress && !match.Groups[3].Success) Issues.Add("missing_bit:" + value);
+                int bytes = size switch { "L" => 8, "D" => 4, "W" => 2, _ => 1 };
+                if (!int.TryParse(match.Groups[2].Value, out int offset))
                     Issues.Add("marker_out_of_range:" + value);
+                else if (markerBytes.HasValue && offset > markerBytes.Value - bytes &&
+                         Issues.Add("marker_out_of_range:" + value) && MarkerOverruns.Count < 32)
+                    MarkerOverruns.Add(new { address = value, firstByte = offset, lastByte = (long)offset + bytes - 1,
+                        widthBytes = bytes, lastAllowedByte = markerBytes.Value - 1 });
             }
             internal void Code(string code)
             {
@@ -209,7 +217,7 @@ namespace SiemensMCPServer.Extensions
             internal void Xml(string text) => XmlDocument(ParseXml(text));
             internal static XDocument ParseXml(string text)
             {
-                using var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings {
+                using var reader = XmlReader.Create(new StringReader(text.TrimStart('\uFEFF')), new XmlReaderSettings {
                     DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 4 * 1024 * 1024
                 });
                 XDocument document;
@@ -241,12 +249,7 @@ namespace SiemensMCPServer.Extensions
                             Issues.Add("invalid_bit_offset");
                         else if (markerBytes.HasValue)
                         {
-                            int bits = type.ToUpperInvariant() switch {
-                                "BOOL" => 1, "BYTE" or "SINT" or "USINT" or "CHAR" => 8,
-                                "WORD" or "INT" or "UINT" or "WCHAR" or "DATE" => 16,
-                                "DWORD" or "DINT" or "UDINT" or "REAL" or "TIME" or "TOD" => 32,
-                                "LWORD" or "LINT" or "ULINT" or "LREAL" or "LTIME" => 64, _ => 1
-                            };
+                            int bits = Math.Max(1, LadV16Io.ScalarBits(type));
                             if (start > markerBytes.Value * 8 - bits) Issues.Add("marker_out_of_range:bit_offset_" + start);
                         }
                     }
@@ -285,8 +288,8 @@ namespace SiemensMCPServer.Extensions
             }
             review.Language(Text(args, "language", 16));
             if (xml.Length > 0) review.Xml(xml);
-            if (code.Length > 0) review.Code(code);
-            return Report(review, code.Length > 0 || xml.Length > 0);
+            if (!string.IsNullOrWhiteSpace(code)) review.Code(code);
+            return Report(review, !string.IsNullOrWhiteSpace(code) || xml.Length > 0);
         }
 
         private static JsonElement Report(Review review, bool inspected) => ExtensionWire.Json(new
@@ -294,6 +297,7 @@ namespace SiemensMCPServer.Extensions
             cpu = Identify(review.Id), candidateInspected = inspected,
             verdict = review.Issues.Count > 0 ? "blocked" : inspected ? "requires_native_compile" : "identified",
             issues = review.Issues.Take(64).ToArray(), issueCount = review.Issues.Count,
+            markerOverruns = review.MarkerOverruns, maxMarkerOverruns = 32,
             nativeCompileVerified = false, runtimeVerified = false,
             scope = "Checks catalog identity, language, selected scalar types and known marker bounds. Compile the exact candidate in an isolated target project. No proof of memory fit, IO allocation, library, motion, safety or runtime behavior."
         });

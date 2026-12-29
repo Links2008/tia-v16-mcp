@@ -307,7 +307,7 @@ namespace SiemensMCPServer.Mcp
             bool modified = project != null && project.IsModified;
             return new { targetId, projectPath, processId, projectModified = modified,
                 saveRequiredBeforeDetach = ownsPortal && modified, toolVersion = AppRelease.Identity(typeof(HmiSession).Assembly), downloadPerformed = false, state = result.State.ToString(), errors = result.ErrorCount, warnings = result.WarningCount,
-                diagnostics = rows.Important(), messages, messagesTruncated = rows.Count > messages.Length, totalMessages = rows.Count, projectSaved = false,
+                diagnostics = rows.Important(), recoveryActions = rows.RecoveryActions(), messages, messagesTruncated = rows.Count > messages.Length, totalMessages = rows.Count, projectSaved = false,
                 compileScope = new { kind = selected.Scope.Kind, path = selected.Scope.Path, nativeType = selected.Scope.Target.GetType().FullName,
                     ownerFallback = selected.OwnerFallback, includesOwningScope = selected.OwnerFallback } };
         }
@@ -321,7 +321,7 @@ namespace SiemensMCPServer.Mcp
                 string owner = !string.IsNullOrWhiteSpace(message.Path) ? message.Path : parentOwner;
                 int? lineNumber = PlcSourceVelocity.TryExtractCompilerLine(description);
                 destination.Add(state, new { state, description, path = message.Path, owner, line = lineNumber, message.ErrorCount, message.WarningCount },
-                    !string.IsNullOrWhiteSpace(description));
+                    !string.IsNullOrWhiteSpace(description), description);
                 string nextOwner = !string.IsNullOrWhiteSpace(message.Path)
                     ? message.Path
                     : (!string.IsNullOrWhiteSpace(description) && message.Messages.Count > 0 ? description : parentOwner);

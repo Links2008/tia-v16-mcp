@@ -13,6 +13,8 @@
 
 **[下载 v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)** · [快速开始](#快速开始) · [工程任务](#工程任务) · [AI 调用指南](#ai-调用指南) · [型号与实测](#型号与实测) · [累计更新](#累计更新)
 
+> **从源码构建或使用本地测试包时**，先看[升级与恢复说明](docs/v16/ux-fixes.md)。上方链接指向已发布的 v1.3.0。新构建的设备数组按组命名，旧工程可传 `namingMode="legacy"`。已有顺控调用请复核启动上升沿和停止、复位逻辑。
+
 ## 快速开始
 
 需要 Windows x64 和 .NET Framework 4.8。根据手头的材料选择模式。
@@ -68,6 +70,10 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 1. 调用 `siemens_offline_catalog`，核对 `targetVersion` 为 `V16`。从目录选择操作，再用 `siemens_offline_describe` 读取 `inputSchema`。
 2. 客户端读取获准使用的文件，将内容放入参数。调用 `siemens_offline_analyze` 时，`operation` 传操作名，`input` 传序列化一次的 JSON 字符串。离线服务不按路径打开工程。
 3. 单次输入上限 4 MiB，输出上限 1 MiB。大工程用 `xref_session_v16` 分片，保持同一服务会话。分页时保持原始输入不变，收齐所有页。
+
+**本地构建的续传规则**
+
+查看 `v16Adaptation` 和操作的实际输入格式。支持时携带 `expectedSelectionSha256` 或 `expectedRevision`，按服务返回的下一页位置继续。大表用 `xmlChunkIndex` 取片并校验完整 XML。设备组支持 `outputPart` 和 `watchPageIndex`。索引缺片或失败时，先查 `pendingUploads` 和 `interruptedUploads`，再判断覆盖范围。
 
 把以下参数传给 `siemens_offline_analyze`，为 1211C V4.4 生成一个布尔输入变量。
 

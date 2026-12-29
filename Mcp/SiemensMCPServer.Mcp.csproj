@@ -21,11 +21,13 @@
     <StartupObject>SiemensMCPServer.Mcp.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup Condition="'$(TiaPortalVersion)' == 'V16'">
+    <AssemblyMetadata Include="V16PluginVersion" Value="$(V16PluginVersion)" Condition="'$(V16PluginVersion)' != ''" />
     <Compile Include="../Offline/Program.cs;../Offline/OfflineOperations.cs;../Offline/OfflineTools.cs;../Offline/OfflineLifetime.cs;../Offline/BoundedInputStream.cs" Link="Offline/%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Analysis/*.cs" Link="Analysis/%(Filename)%(Extension)"/>
     <Compile Include="../Extensions/ExtensionContract.cs" Link="Extensions/ExtensionContract.cs" />
+    <Compile Include="../Extensions/ExtensionArguments.cs" Link="Extensions/ExtensionArguments.cs" />
     <Compile Include="../Extensions/FeatureOperations.cs" Link="Extensions/FeatureOperations.cs" />
     <Compile Include="../Extensions/ComfortPackage.cs" Link="Extensions/ComfortPackage.cs" />
     <Compile Include="../Extensions/ComfortV16*.cs" Link="Extensions/%(Filename)%(Extension)" />

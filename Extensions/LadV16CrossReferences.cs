@@ -90,6 +90,7 @@ namespace SiemensMCPServer.Extensions
             public string Path { get; set; } = "";
             public string Sha256 { get; set; } = "";
             public string Kind { get; set; } = "";
+            public bool HasProgramBody { get; set; }
             public string BlockName { get; set; } = "";
             public string BlockNumber { get; set; } = "";
             public string MemoryLayout { get; set; } = "";
@@ -127,6 +128,22 @@ namespace SiemensMCPServer.Extensions
         }
 
         internal static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+        internal static Dictionary<string, string> MergeMappings(Mapping[]? mappings, IDictionary<string, string>? existing = null)
+        {
+            var result = existing == null ? new Dictionary<string, string>(Names) : new Dictionary<string, string>(existing, Names);
+            if (mappings == null || mappings.Length > 256) throw new ArgumentException("Supply up to 256 connection mappings.");
+            foreach (var m in mappings)
+            {
+                if (m == null || !Valid(m.Connection) || !Valid(m.PlcId) || !Valid(m.HmiId))
+                    throw new ArgumentException("Each mapping needs hmiId, connection and plcId.");
+                string key = m.HmiId + "\n" + m.Connection;
+                if (result.TryGetValue(key, out string plc) && !Names.Equals(plc, m.PlcId))
+                    throw new ArgumentException($"Conflicting PLC mappings for {m.HmiId}/{m.Connection}. Supply exactly one PLC per connection.");
+                result[key] = m.PlcId;
+            }
+            return result;
+        }
+
         internal static bool Valid(string? s) => !string.IsNullOrWhiteSpace(s) && s!.Length <= 512 && !s.Any(char.IsControl);
         private static string Attr(XElement? n, string key) => (string?)n?.Attribute(key) ?? "";
         private static string Symbol(XElement? symbol) => string.Join(".", symbol?.Elements().Where(x => x.Name.LocalName == "Component")
@@ -197,6 +214,7 @@ namespace SiemensMCPServer.Extensions
             "SW.Blocks.InstanceDB" => "InstanceDB",
             "SW.Types.PlcStruct" => "PlcStruct",
             "SW.Tags.PlcTagTable" => "PlcTagTable",
+            "SW.WatchAndForceTables.PlcWatchTable" => "PlcWatchTable",
             _ => localName.StartsWith("Hmi.", StringComparison.Ordinal) ? "Hmi" : "Other"
         };
 
@@ -245,6 +263,32 @@ namespace SiemensMCPServer.Extensions
             return "";
         }
 
+        internal static string AbsoluteAddress(XElement? address)
+        {
+            if (address == null || Names.Equals(Attr(address, "Informative"), "true")) return "";
+            string raw = address.Value.Trim();
+            if (raw.Length > 0 && LadV16ProductionAudit.AbsoluteOutputOrMemory.IsMatch(raw))
+                return LadV16Io.NormalizeAddress(raw);
+            string area = Attr(address, "Area");
+            string prefix = Names.Equals(area, "Output") ? "%Q" : Names.Equals(area, "Memory") ? "%M" : "";
+            if (prefix.Length == 0 || !int.TryParse(Attr(address, "BitOffset"), out int bit) || bit < 0) return "";
+            string index = (bit / 8).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return LadV16Io.ScalarBits(Attr(address, "Type")) switch
+            {
+                1 => prefix + index + "." + (bit % 8).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                8 => prefix + "B" + index, 16 => prefix + "W" + index,
+                32 => prefix + "D" + index, 64 => prefix + "L" + index,
+                _ => prefix + index
+            };
+        }
+
+        internal static string StructuredTextBody(XElement node)
+        {
+            var text = new System.Text.StringBuilder();
+            AppendStructuredText(node, text);
+            return text.ToString();
+        }
+
         private static void AppendStructuredText(XElement node, System.Text.StringBuilder sb)
         {
             string local = node.Name.LocalName;
@@ -253,7 +297,12 @@ namespace SiemensMCPServer.Extensions
             if (local == "NewLine") { sb.Append('\n'); return; }
             if (local == "Comment") { sb.Append(' '); return; }
             if (local == "ConstantValue") { sb.Append(node.Value); return; }
-            if (local == "Address" && !string.IsNullOrWhiteSpace(node.Value)) { sb.Append(node.Value.Trim()); return; }
+            if (local == "Address")
+            {
+                if (!Names.Equals(Attr(node, "Informative"), "true"))
+                    sb.Append(string.IsNullOrWhiteSpace(node.Value) ? AbsoluteAddress(node) : node.Value.Trim());
+                return;
+            }
             if (local == "Access")
             {
                 string scope = Attr(node, "Scope");
@@ -358,6 +407,38 @@ namespace SiemensMCPServer.Extensions
                 });
             }
 
+            if (parsed.Kind == "PlcWatchTable")
+            {
+                // V16 may resolve an absolute address to a quoted name when the table is reopened.
+                // Watching a signal does not make it a program reader or writer.
+                foreach (var entry in obj.Elements("ObjectList").Elements())
+                {
+                    if (entry.Name == "SW.WatchAndForceTables.PlcTableCommentEntry") continue;
+                    string id = Attr(entry, "ID");
+                    if (entry.Name != "SW.WatchAndForceTables.PlcWatchTableEntry")
+                    {
+                        localGaps.Add(r.Path + ":unsupported-watch-entry:" + id);
+                        continue;
+                    }
+                    var props = entry.Element("AttributeList");
+                    string name = props?.Element("Name")?.Value.Trim() ?? "";
+                    string address = props?.Element("Address")?.Value.Trim() ?? "";
+                    if (name.StartsWith("%", StringComparison.Ordinal) && address.Length == 0)
+                    {
+                        address = name;
+                        name = "";
+                    }
+                    if (address.Length > 0) address = LadV16Io.NormalizeAddress(address);
+                    string reference = name.Length == 0 ? address : ControllerField(name);
+                    if (!Valid(reference) || reference.IndexOf('"') >= 0 ||
+                        (address.Length > 0 && !LadV16ProductionAudit.TryParseMemoryBitRange(address, out _, out _, out _)))
+                        localGaps.Add(r.Path + ":unresolved-watch:" + id);
+                    if (reference.Length != 0)
+                        Plc(reference, "watch", "WATCH", "GlobalVariable", uid: id, detail: name, address: address);
+                }
+                parsed.Limitations.AddRange(localGaps);
+                return parsed;
+            }
             if (obj.Name.LocalName == "SW.Tags.PlcTagTable")
             {
                 foreach (var t in obj.Descendants("SW.Tags.PlcTag").Elements("AttributeList"))
@@ -437,14 +518,15 @@ namespace SiemensMCPServer.Extensions
             foreach (var iface in a?.Elements("Interface") ?? Array.Empty<XElement>()) VisitMembers(iface, "", false, "");
 
             var units = obj.Elements("ObjectList").Elements("SW.Blocks.CompileUnit").ToArray();
-            if (units.Length == 0 && !db && !udt) localGaps.Add(r.Path + ":no-code");
             foreach (var unit in units)
             {
                 string id = Attr(unit, "ID");
                 string unitLang = unit.Element("AttributeList")?.Element("ProgrammingLanguage")?.Value ?? blockLang;
                 string flgLang = unitLang == "FBD" ? "FBD" : "LAD";
                 var netSource = unit.Element("AttributeList")?.Element("NetworkSource");
-                if (netSource != null && netSource.HasElements)
+                // A single SCL compile unit wraps the whole external source. Its blank XML
+                // Title is not evidence of a missing graphical network title.
+                if (netSource != null && netSource.HasElements && !netSource.Elements().Any(n => n.Name.LocalName == "StructuredText"))
                 {
                     bool hasTitle = unit.Elements("ObjectList")
                         .Elements("MultilingualText")
@@ -460,6 +542,8 @@ namespace SiemensMCPServer.Extensions
                 {
                     var partsEl = n.Element(ns + "Parts");
                     var wiresEl = n.Element(ns + "Wires");
+                    if (partsEl?.Elements().Any(part => part.Name == ns + "Part" || part.Name == ns + "Call") == true)
+                        parsed.HasProgramBody = true;
                     var parts = new Dictionary<string, XElement>(StringComparer.Ordinal);
                     if (partsEl != null)
                     {
@@ -481,26 +565,8 @@ namespace SiemensMCPServer.Extensions
                             // 仅记录逻辑代码区中显式硬编码的绝对地址（跳过 Informative="true" 的符号附带地址）
                             if (el.Name == ns + "Access" && Attr(el, "Scope") == "GlobalVariable" && el.Element(ns + "Symbol") == null)
                             {
-                                var addrEl = el.Element(ns + "Address");
-                                if (addrEl != null && !string.Equals(Attr(addrEl, "Informative"), "true", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    string area = Attr(addrEl, "Area");
-                                    if (string.Equals(area, "Output", StringComparison.OrdinalIgnoreCase) || string.Equals(area, "Memory", StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        string prefix = string.Equals(area, "Output", StringComparison.OrdinalIgnoreCase) ? "%Q" : "%M";
-                                        string typeAttr = Attr(addrEl, "Type");
-                                        string bitOffset = Attr(addrEl, "BitOffset");
-                                        if (int.TryParse(bitOffset, out int bo) && bo >= 0)
-                                        {
-                                            string formatted = string.Equals(typeAttr, "Bool", StringComparison.OrdinalIgnoreCase)
-                                                ? prefix + (bo / 8) + "." + (bo % 8)
-                                                : prefix + (string.Equals(typeAttr, "Byte", StringComparison.OrdinalIgnoreCase) ? "B"
-                                                    : string.Equals(typeAttr, "Word", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "Int", StringComparison.OrdinalIgnoreCase) ? "W"
-                                                    : string.Equals(typeAttr, "DWord", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "DInt", StringComparison.OrdinalIgnoreCase) || string.Equals(typeAttr, "Real", StringComparison.OrdinalIgnoreCase) ? "D" : "") + (bo / 8);
-                                            parsed.AbsoluteAddresses.Add(formatted);
-                                        }
-                                    }
-                                }
+                                string formatted = AbsoluteAddress(el.Element(ns + "Address"));
+                                if (formatted.Length > 0) parsed.AbsoluteAddresses.Add(formatted);
                             }
                         }
                     }
@@ -578,10 +644,8 @@ namespace SiemensMCPServer.Extensions
                         }
                         if (scope == "GlobalVariable" && acc.Element(ns + "Symbol") == null)
                         {
-                            var absEl = acc.Element(ns + "Address");
-                            string absText = absEl?.Value?.Trim() ?? "";
-                            if (absText.StartsWith("%Q", StringComparison.OrdinalIgnoreCase) || absText.StartsWith("%M", StringComparison.OrdinalIgnoreCase))
-                                parsed.AbsoluteAddresses.Add(absText);
+                            string absText = AbsoluteAddress(acc.Element(ns + "Address"));
+                            if (absText.Length > 0) parsed.AbsoluteAddresses.Add(absText);
                         }
                         if (acc.Element(ns + "Symbol") is not XElement symbol) continue;
                         string next = NextSignificantSiblingText(acc);
@@ -591,9 +655,10 @@ namespace SiemensMCPServer.Extensions
                             : paramSection == "Output" || next == ":=" || prev == "=>" ? "write" : "read";
                         Plc(Symbol(symbol), access, "SCL", scope, id, uid);
                     }
-                    var stBuf = new System.Text.StringBuilder();
-                    AppendStructuredText(n, stBuf);
-                    if (stBuf.Length > 0) parsed.SclBodies.Add(stBuf.ToString());
+                    if (n.Descendants(ns + "Access").Any() || n.Descendants(ns + "Token").Any(t => Names.Equals(Attr(t, "Text"), "RETURN")))
+                        parsed.HasProgramBody = true;
+                    string body = StructuredTextBody(n);
+                    if (body.Length > 0) parsed.SclBodies.Add(body);
                     // 检查 StructuredText/v3 Token 中的裸绝对输出/位存储地址
                     foreach (var tok in n.Descendants(ns + "Token"))
                     {
@@ -604,6 +669,8 @@ namespace SiemensMCPServer.Extensions
                 }
                 else if (n.Name.LocalName == "Graph")
                 {
+                    if (n.Descendants().Any(x => x.Name.LocalName == "Step" || x.Name.LocalName == "Transition"))
+                        parsed.HasProgramBody = true;
                     // 解析 S7-GRAPH（顺控流程图）步、动作、转换条件与连接拓扑（兼容 Graph/v3..v5）
                     var stepNamesByNum = new Dictionary<string, string>(StringComparer.Ordinal);
                     foreach (var step in n.Descendants().Where(e => e.Name.LocalName == "Step"))
@@ -682,6 +749,7 @@ namespace SiemensMCPServer.Extensions
                 else localGaps.Add(r.Path + ":unsupported-network");
             }
 
+            if (!parsed.HasProgramBody && !db && !udt) localGaps.Add(r.Path + ":no-code");
             parsed.Limitations.AddRange(localGaps);
             return parsed;
         }
@@ -698,8 +766,15 @@ namespace SiemensMCPServer.Extensions
                 int.TryParse(match.Groups[2].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out high) && low <= high;
         }
 
-        private static string ControllerField(string key)
+        internal static string ControllerField(string key)
         {
+            // Preserve ambiguous quoted names containing dots. Flatten only unambiguous path segments.
+            if (key.IndexOf('"') >= 0)
+            {
+                var segments = LadV16Impact.AddressParts(key);
+                if (segments != null && segments.All(x => x.IndexOf('.') < 0 && x.IndexOf('"') < 0))
+                    return string.Join(".", segments);
+            }
             // The generated link uses "DB".Field, while V16 can export DB.Field after import.
             if (key.StartsWith("\"", StringComparison.Ordinal))
             {
@@ -719,12 +794,12 @@ namespace SiemensMCPServer.Extensions
             IEnumerable<HmiResourceInput> hmiResources,
             IEnumerable<(string plc, string name, string address, string dataType)> declarations,
             IDictionary<string, string> mappings,
-            ISet<string> gaps)
+            ISet<string> gaps, bool controllerTargets = false)
         {
             var hmiArray = hmiResources.ToArray();
             if (hmiArray.Length == 0) return new List<XrefRow>();
             var report = HmiReferenceAnalyzer.Analyze(new HmiAnalysisInput { Resources = hmiArray });
-            return ResolveHmiBindingsFromReport(report, declarations, mappings, gaps);
+            return ResolveHmiBindingsFromReport(report, declarations, mappings, gaps, controllerTargets);
         }
 
         /// <summary>
@@ -734,7 +809,7 @@ namespace SiemensMCPServer.Extensions
             HmiAnalysisReport? report,
             IEnumerable<(string plc, string name, string address, string dataType)> declarations,
             IDictionary<string, string> mappings,
-            ISet<string> gaps)
+            ISet<string> gaps, bool controllerTargets = false)
         {
             var result = new List<XrefRow>();
             if (report == null) return result;
@@ -742,7 +817,7 @@ namespace SiemensMCPServer.Extensions
             var index = new Dictionary<string, List<(string name, string dataType)>>(Names);
             foreach (var d in declarations)
             {
-                foreach (string value in new[] { d.name, d.address }.Distinct(Names))
+                foreach (string value in new[] { d.name, LadV16Io.NormalizeAddress(d.address) }.Distinct(Names))
                 {
                     if (!Valid(value) || !Valid(d.name)) continue;
                     string id = d.plc + "\n" + value;
@@ -751,20 +826,26 @@ namespace SiemensMCPServer.Extensions
                 }
             }
             foreach (var d in report.Diagnostics) gaps.Add(d.ResourcePath + ":" + d.Code);
-            foreach (var link in report.References.Where(x => x.LinkType == "Tag"))
+            // A screen points to an HMI tag. The PLC symbol itself lives in the tag table's
+            // ControllerTag link, even when the tag is used by many screens or none at all.
+            var used = new HashSet<string>(report.References.Where(x => x.LinkType == "Tag").Select(x => x.TagId));
+            foreach (var link in report.References.Where(x => x.LinkType == "Tag" || x.LinkType == "ControllerTag"))
             {
                 if (!tags.TryGetValue(link.TagId, out var t)) { gaps.Add(link.ResourcePath + ":" + link.Status); continue; }
-                string key = t.ControllerSymbol.Length == 0 ? t.LogicalAddress : t.ControllerSymbol;
+                bool controller = link.LinkType == "ControllerTag";
+                if (controller && !controllerTargets && used.Contains(link.TagId)) continue;
+                string key = controller && link.ReferenceText.Length != 0 ? link.ReferenceText :
+                    t.ControllerSymbol.Length == 0 ? t.LogicalAddress : t.ControllerSymbol;
                 string plcId = "", symbol = t.Name, status = "internal";
                 if (link.Status == "indirect" || t.Multiplexed || t.AliasTag.Length != 0 || t.Issues.Length != 0)
                 { status = "indirect"; gaps.Add(link.ResourcePath + ":indirect"); }
-                else if (t.Connection.Length != 0)
+                else if (t.Connection.Length != 0 || controller)
                 {
                     status = "unmapped";
                     if (mappings.TryGetValue(t.HmiId + "\n" + t.Connection, out string mapped))
                     {
                         plcId = mapped;
-                        string field = ControllerField(key);
+                        string field = t.ControllerSymbol.Length == 0 ? LadV16Io.NormalizeAddress(key) : ControllerField(key);
                         status = "unresolved";
                         if (Valid(field) && index.TryGetValue(mapped + "\n" + field, out var hits))
                         {
@@ -790,10 +871,11 @@ namespace SiemensMCPServer.Extensions
                     }
                     if (status != "mapped") gaps.Add(link.ResourcePath + ":" + status);
                 }
+                if (controllerTargets && !controller && t.ControllerSymbol.Length != 0) continue;
                 result.Add(new XrefRow
                 {
                     IsHmi = true, PlcId = plcId, HmiId = t.HmiId, Path = link.ResourcePath,
-                    Screen = link.ResourceName, Control = link.ControlName, Language = "HMI",
+                    Screen = controller ? "" : link.ResourceName, Control = link.ControlName, Language = "HMI",
                     Access = "binding", Symbol = symbol, Tag = t.Name, Connection = t.Connection,
                     ControllerSymbol = key, Status = status, XPath = link.XPath
                 });
@@ -808,12 +890,7 @@ namespace SiemensMCPServer.Extensions
                input.Mappings == null || input.Mappings.Length > 256 || input.SkippedProtected == null ||
                input.SkippedProtected.Length > 512 || input.SkippedProtected.Any(x => !Valid(x)) ||
                input.Symbol == null || input.Symbol.Length > 512) throw new ArgumentException("Invalid reference query.");
-            var mappings = new Dictionary<string, string>(Names);
-            foreach (var m in input.Mappings)
-            {
-                if (m == null || !Valid(m.Connection) || !Valid(m.PlcId) || !Valid(m.HmiId)) throw new ArgumentException("Invalid connection mapping.");
-                mappings.Add(m.HmiId + "\n" + m.Connection, m.PlcId);
-            }
+            var mappings = MergeMappings(input.Mappings);
             var sources = new HashSet<string>(Names);
             var hmi = new List<HmiResourceInput>();
             var declarations = new List<(string plc, string name, string address, string dataType)>();

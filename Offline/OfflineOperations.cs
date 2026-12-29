@@ -26,9 +26,9 @@ internal static class OfflineOperations
         "validate_text_list_bindings", "validate_text_list_workflow", "inspect_xml"
     };
     private static readonly string[] Plc = { "inspect_lad_v16", "build_lad_v16", "edit_lad_v16", "inspect_source", "trace_lad_v16", "diagnose_lad_v16", "change_impact_lad_v16", "static_cross_references_v16", "xref_session_v16", "production_safety_audit_v16", "plan_plcsim_v16", "diagnose_plcsim_v16", "review_f_standard_v16", "verify_plcsim_readback_v16", "cpu_catalog_v16", "check_cpu_compatibility_v16", "read_io_workbook_v16", "compare_lad_networks_v16", "replay_lad_trace_v16", "verify_plcsim_cases_v16", "io_table_audit_v16", "baseline_drift_audit_v16", "build_watch_table_v16", "hardware_network_audit_v16", "lint_scl_v16", "compile_lad_dsl_v16", "build_tag_table_v16", "expand_plc_template_v16", "decompile_lad_to_scl_v16", "build_hmi_from_plc_v16", "generate_plc_docs_v16", "plan_symbol_refactor_v16" };
-    private static ExtensionOperation[] AllowedOperations() => FeatureOperations.Describe("comfort")
+    private static readonly Lazy<ExtensionOperation[]> Allowed = new(() => FeatureOperations.Describe("comfort")
         .Where(op => Comfort.Contains(op.Name, StringComparer.Ordinal))
-        .Concat(FeatureOperations.Describe("plc").Where(op => Plc.Contains(op.Name, StringComparer.Ordinal))).ToArray();
+        .Concat(FeatureOperations.Describe("plc").Where(op => Plc.Contains(op.Name, StringComparer.Ordinal))).ToArray());
 
     public static void ValidateArguments(string[] args)
     {
@@ -37,8 +37,8 @@ internal static class OfflineOperations
 
     public static object Catalog() => new {
         profile = "direct-offline", version = AppRelease.DisplayVersion,
-        targetVersion = "V16", v16Adaptation = "1.0", candidateGenerationAvailable = true,
-        operations = AllowedOperations()
+        targetVersion = "V16", v16Adaptation = AppRelease.V16Adaptation, candidateGenerationAvailable = true,
+        operations = Allowed.Value
             .Select(op => new { name = op.Name, op.Description }).Concat(new[] {
                 new { name = "inspect_text_list", Description = "Inspect supplied classic XML or a Unified paired-YAML text-list bundle; bounded translation rows, no file access." }
             }).ToArray(),
@@ -58,14 +58,16 @@ internal static class OfflineOperations
             }
         }};
         RequireAllowed(operation);
-        var op = AllowedOperations().Single(op => op.Name == operation);
+        var op = Allowed.Value.Single(op => op.Name == operation);
         return new { name = operation, op.Description, op.InputSchema, inputContract = InputContract };
     }
 
     private static void RequireAllowed(string operation)
     {
         if (!Comfort.Contains(operation, StringComparer.Ordinal) && !Plc.Contains(operation, StringComparer.Ordinal))
-            throw new ArgumentException("Operation unavailable in the direct offline profile.");
+            throw new ArgumentException("Operation unavailable in the direct offline profile." +
+                ExtensionArguments.Suggest(operation, Allowed.Value.Select(op => op.Name).Concat(new[] { "inspect_text_list" })) +
+                " 请用 siemens_offline_catalog 查看可用操作。");
     }
 
     public static JsonElement Execute(string operation, string input)
@@ -77,14 +79,20 @@ internal static class OfflineOperations
             throw new ArgumentException("Decoded input exceeds the 4 MiB offline UTF-8 limit.");
         JsonDocument document;
         try { document = JsonDocument.Parse(input); }
-        catch (JsonException) { throw new ArgumentException("input must contain one valid JSON object matching the described operation schema."); }
+        catch (JsonException ex)
+        {
+            throw new ArgumentException("input must contain one valid JSON object. 请检查第 " +
+                (ex.LineNumber.GetValueOrDefault() + 1) + " 行、第 " + (ex.BytePositionInLine.GetValueOrDefault() + 1) +
+                " 个 UTF-8 字节附近的 JSON 语法。");
+        }
         using (document) return Execute(operation, document.RootElement);
     }
 
     public static JsonElement Execute(string operation, JsonElement input)
     {
         if (input.ValueKind != JsonValueKind.Object)
-            throw new ArgumentException("input must contain a JSON object matching the described operation schema.");
+            throw new ArgumentException("input must contain a JSON object matching the described operation schema." +
+                (input.ValueKind == JsonValueKind.String ? " 检测到嵌套字符串，请只序列化一次。" : ""));
         if (Encoding.UTF8.GetByteCount(input.GetRawText()) > MaxInputBytes)
             throw new ArgumentException("Decoded input exceeds the 4 MiB offline UTF-8 limit.");
         // Reject ambiguous JSON at every depth, before any operation sees it.
@@ -94,9 +102,17 @@ internal static class OfflineOperations
             foreach (var property in input.EnumerateObject())
                 if (property.Name != "snapshot" && property.Name != "offset" && property.Name != "maxItems")
                     throw new ArgumentException("Unknown text-list inspection argument.");
-            string snapshot = input.GetProperty("snapshot").GetString() ?? throw new ArgumentException("Supply an exported text-list snapshot.");
-            int offset = input.TryGetProperty("offset", out var start) ? start.GetInt32() : 0;
-            int count = input.TryGetProperty("maxItems", out var size) ? size.GetInt32() : 100;
+            if (!input.TryGetProperty("snapshot", out var data) || data.ValueKind != JsonValueKind.String ||
+                string.IsNullOrWhiteSpace(data.GetString()))
+                throw new ArgumentException("Supply a non-empty text-list string in snapshot.");
+            string snapshot = data.GetString()!;
+            int offset = 0, count = 100;
+            if (input.TryGetProperty("offset", out var start) && (start.ValueKind != JsonValueKind.Number ||
+                !start.TryGetInt32(out offset) || offset < 0 || offset > 1000000))
+                throw new ArgumentException("offset must be an integer in 0..1000000.");
+            if (input.TryGetProperty("maxItems", out var size) && (size.ValueKind != JsonValueKind.Number ||
+                !size.TryGetInt32(out count) || count < 1 || count > 200))
+                throw new ArgumentException("maxItems must be an integer in 1..200.");
             var document = TextListDocuments.Parse(snapshot);
             result = ExtensionWire.Json(new { document.Name, document.Fingerprint, page = HmiAnalysisOperations.Page(document.Read().Cast<object>(), offset, count), nativeBindingVerified = false });
         } else {
@@ -109,6 +125,13 @@ internal static class OfflineOperations
         }
         if (Encoding.UTF8.GetByteCount(result.GetRawText()) > MaxOutputBytes)
         {
+            if (operation == "expand_plc_template_v16" && input.TryGetProperty("pattern", out var pattern) &&
+                (pattern.GetString() == "device_array" || pattern.GetString() == "io_mapping"))
+                throw new ArgumentException("Offline result exceeds 1 MiB. 保留完整输入，分次设置 outputPart=sources、tagTableXml（有地址时）、watchTableXml（设备模板）。" +
+                    "取 XML 时附加 xmlChunkIndex=0，按 xmlChunk.nextIndex 继续并携带 expectedXmlSha256。监控表用 watchPageIndex 逐张读取。");
+            if (operation == "build_tag_table_v16" || operation == "build_hmi_from_plc_v16" || operation == "build_watch_table_v16")
+                throw new ArgumentException("Offline result exceeds 1 MiB. 请保留完整输入并添加 xmlChunkIndex=0，按 xmlChunk.nextIndex 继续，后续携带 expectedXmlSha256。" +
+                    (operation == "build_hmi_from_plc_v16" ? "若跳过项或报警过多，请同时减小 skipLimit 和 alarmLimit。" : ""));
             string hint = operation == "edit_lad_v16" || operation == "build_lad_v16"
                 ? " For large LAD blocks, pass includeInspection=false to omit the repeated inspection payload."
                 : "";

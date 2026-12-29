@@ -52,6 +52,11 @@ namespace SiemensMCPServer.Extensions
             public bool ReplaceAll { get; set; }
         }
 
+        internal sealed class DuplicateDeclaration : ArgumentException
+        {
+            internal DuplicateDeclaration(string message) : base(message) { }
+        }
+
         internal sealed class OrderedBatchItem
         {
             public SourceBatchEntry Entry { get; set; } = null!;
@@ -120,6 +125,9 @@ namespace SiemensMCPServer.Extensions
             var declLists = new List<(string Name, string Kind)>[n];
             var primaryKinds = new string[n];
             var declOwner = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var sourceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string Scope(int i, string name) => entries[i].UnitName + "\0" + name;
+            string Label(int i) => string.IsNullOrWhiteSpace(entries[i].Name) ? $"files[{i}]" : entries[i].Name;
 
             for (int i = 0; i < n; i++)
             {
@@ -127,7 +135,8 @@ namespace SiemensMCPServer.Extensions
                 string stripped = SafetyGuard.StripSourceCommentsAndStrings(entries[i].Code ?? "");
                 strippedCodes[i] = stripped;
                 var list = new List<(string Name, string Kind)>();
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (!string.IsNullOrWhiteSpace(entries[i].Name) && !sourceNames.Add(Scope(i, entries[i].Name)))
+                    throw new DuplicateDeclaration($"同一软件单元存在重复的外部源码名 {entries[i].Name}，请为每份文件指定不同的 name。");
                 int minLayer = 99;
                 string bestKind = "UNKNOWN";
 
@@ -136,11 +145,13 @@ namespace SiemensMCPServer.Extensions
                     string kind = m.Groups["kind"].Value.ToUpperInvariant();
                     string name = m.Groups["q"].Success ? m.Groups["q"].Value.Trim() : m.Groups["u"].Value.Trim();
                     if (name.Length == 0) continue;
-                    if (seen.Add(name))
-                    {
-                        list.Add((name, kind));
-                        if (!declOwner.ContainsKey(name)) declOwner[name] = i;
-                    }
+                    string key = Scope(i, name);
+                    if (declOwner.TryGetValue(key, out int previous))
+                        throw new DuplicateDeclaration(previous == i
+                            ? $"源码 {Label(i)} 中重复声明了 {name}。"
+                            : $"同一软件单元的源码 {Label(previous)} 和 {Label(i)} 都声明了 {name}，请只保留一个定义或重命名。");
+                    list.Add((name, kind));
+                    declOwner.Add(key, i);
                     int layer = KindLayerPriority(kind);
                     if (layer < minLayer) { minLayer = layer; bestKind = kind; }
                 }
@@ -165,7 +176,8 @@ namespace SiemensMCPServer.Extensions
                 {
                     string token = m.Groups["q"].Success ? m.Groups["q"].Value.Trim() : m.Groups["u"].Value.Trim();
                     if (token.Length == 0 || ownNames.Contains(token)) continue;
-                    if (declOwner.TryGetValue(token, out int provider) && provider != i)
+                    if (m.Index > 0 && (strippedCodes[i][m.Index - 1] == '#' || strippedCodes[i][m.Index - 1] == '.')) continue;
+                    if (declOwner.TryGetValue(Scope(i, token), out int provider) && provider != i)
                     {
                         if (depsOf[i].Add(provider))
                         {
@@ -208,7 +220,31 @@ namespace SiemensMCPServer.Extensions
             {
                 var remaining = Enumerable.Range(0, n).Where(i => !placed[i]).ToList();
                 remaining.Sort(CompareNode);
-                cycles.Add(remaining.Select(i => !string.IsNullOrWhiteSpace(entries[i].Name) ? entries[i].Name : ("#" + i)).ToArray());
+                // A consumer of a dependency cycle is blocked, but is not itself a member of the cycle.
+                // Batches are limited to 128 files. Intersect forward/backward reachability for each component.
+                var classified = new HashSet<int>();
+                HashSet<int> Reachable(int start, bool reverse)
+                {
+                    var reached = new HashSet<int> { start };
+                    var pending = new Stack<int>();
+                    pending.Push(start);
+                    while (pending.Count > 0)
+                    {
+                        int node = pending.Pop();
+                        IEnumerable<int> edges = reverse ? depsOf[node] : outgoing[node];
+                        foreach (int next in edges)
+                            if (!placed[next] && reached.Add(next)) pending.Push(next);
+                    }
+                    return reached;
+                }
+                foreach (int start in remaining)
+                {
+                    if (classified.Contains(start)) continue;
+                    var component = Reachable(start, false);
+                    component.IntersectWith(Reachable(start, true));
+                    classified.UnionWith(component);
+                    if (component.Count > 1) cycles.Add(component.OrderBy(i => i).Select(Label).ToArray());
+                }
                 orderedIdx.AddRange(remaining);
             }
 
@@ -252,6 +288,9 @@ namespace SiemensMCPServer.Extensions
                 if (!edit.ReplaceAll && count > 1)
                     throw new InvalidOperationException("Patch edit #" + i + " target matched " + count + " locations; supply more surrounding context or set replaceAll=true.");
 
+                long length = current.Length + (long)count * ((edit.Replacement?.Length ?? 0) - edit.Target.Length);
+                if (length > 4 * 1024 * 1024)
+                    throw new ArgumentException($"Patch edit #{i} would produce {length} characters. Reduce its scope to stay within 4 MiB.");
                 current = current.Replace(edit.Target, edit.Replacement ?? "");
                 totalReplacements += count;
             }

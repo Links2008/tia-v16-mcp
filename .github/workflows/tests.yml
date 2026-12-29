@@ -23,6 +23,13 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
+      - name: V16 environment diagnostics
+        run: python -X utf8 scripts/test_v16_environment.py
+      - name: Standalone installer on Windows PowerShell and PowerShell Core
+        run: |
+          python -X utf8 scripts/test_v16_installer.py --powershell powershell.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 scripts/test_v16_installer.py --powershell pwsh.exe
       - name: Shared engineering tests
         run: dotnet test Tests/SiemensMCPServer.Tests.csproj -c Release -p:RestoreLockedMode=true -p:LangVersion=12.0
       - name: Offline server tests

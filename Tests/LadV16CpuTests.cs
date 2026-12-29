@@ -80,6 +80,13 @@ public sealed class LadV16CpuTests
     [Theory]
     [InlineData(Small, "%MW4094", true)]
     [InlineData(Small, "%MW4095", false)]
+    [InlineData(Small, "%MX4095.7", true)]
+    [InlineData(Small, "%mx4096.0", false)]
+    [InlineData(Small, "%ML4088", true)]
+    [InlineData(Small, "%ML4089", false)]
+    [InlineData(Small, "%MX4095.8", false)]
+    [InlineData(Small, "%MX12", false)]
+    [InlineData(Small, "%M12", false)]
     [InlineData(Small, "%M4095.7", true)]
     [InlineData(Small, "%M4096.0", false)]
     [InlineData(Mid, "%MD8188", true)]
@@ -91,6 +98,18 @@ public sealed class LadV16CpuTests
     public void ChecksAddressWidth(string typeIdentifier, string address, bool allowed)
     {
         Assert.Equal(allowed ? "requires_native_compile" : "blocked", Verdict(new { typeIdentifier, code = "x := " + address + ";" }));
+    }
+
+    [Fact] public void BoundaryReportNamesTheFirstLastAndAllowedBytes()
+    {
+        var check = Check(new { typeIdentifier = Small, code = "x := %MW4095; y := %MW4095; // %ML99999" });
+        var item = Assert.Single(check.GetProperty("markerOverruns").EnumerateArray());
+        Assert.Equal(4095, item.GetProperty("firstByte").GetInt32());
+        Assert.Equal(4096, item.GetProperty("lastByte").GetInt32());
+        Assert.Equal(4095, item.GetProperty("lastAllowedByte").GetInt32());
+        Assert.Throws<ArgumentException>(() => LadV16Cpu.RequireTags(Small, new[] { ("LReal", "%ML4089") }));
+        Assert.Throws<ArgumentException>(() => LadV16Cpu.RequireSource(Small, "SCL", "x := %MX4096.0;"));
+        Assert.Equal("identified", Verdict(new { typeIdentifier = Small, code = "   " }));
     }
 
     [Fact] public void FirmwareAndAddressChecksApplyAtNativeBoundaries()

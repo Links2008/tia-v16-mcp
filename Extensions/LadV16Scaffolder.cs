@@ -12,7 +12,7 @@ namespace SiemensMCPServer.Extensions
     /// <summary>
     /// 工业 PLC 数据驱动脚手架与模板展开引擎（expand_plc_template_v16）：
     /// 内置 6 套工业模式（state_machine、device_array、io_mapping、alarm_matrix、sil_testbench、permissive_monitor）
-    /// 与通用占位符展开（custom_template），一键产出可直接交由 plc_batch_generate_sources / plc_apply_engineering 导入的成套源码与 XML。
+    /// 与通用占位符展开（custom_template），一键产出可直接交由 plc_batch_generate_sources / plc_preview_xml_import 预览的成套源码与 XML。
     /// </summary>
     internal static class LadV16Scaffolder
     {
@@ -20,6 +20,14 @@ namespace SiemensMCPServer.Extensions
 
         public static object Schema()
         {
+            var name = new { type = "string", minLength = 1, maxLength = 128 };
+            var text = new { type = "string" };
+            var address = new { type = "string", maxLength = 64 };
+            var flag = new { type = "boolean" };
+            var delay = new { type = "integer", minimum = 0, maximum = int.MaxValue };
+            var step = new { type = "integer", minimum = 0, maximum = 32767 };
+            var scale = new { type = "number" };
+            var ports = new { type = "object", maxProperties = 128, description = "端口名对应布尔值、数值或 SCL 字面量。所有用例需明确设置全部输入。" };
             return new
             {
                 type = "object",
@@ -37,34 +45,99 @@ namespace SiemensMCPServer.Extensions
                     blockName = new { type = "string", maxLength = 128 },
                     dbName = new { type = "string", maxLength = 128 },
                     groupName = new { type = "string", maxLength = 128 },
+                    namingMode = new { type = "string", @enum = new[] { "group", "legacy" }, @default = "group",
+                        description = "device_array 默认在单设备 FB 和 I/O 变量中加入组名。仅需复现旧版单组命名时选 legacy，并检查跨组同名冲突。" },
                     deviceType = new { type = "string", @enum = new[] { "motor", "valve", "cylinder", "analog_ai" }, @default = "motor" },
                     tagTableName = new { type = "string", maxLength = 128 },
                     watchTableName = new { type = "string", maxLength = 128 },
                     culture = new { type = "string", maxLength = 32, @default = "zh-CN" },
                     includeEmergencyStop = new { type = "boolean", @default = true },
                     includePauseResume = new { type = "boolean", @default = true },
-                    steps = new { type = "array", maxItems = 128, items = new { type = "object" } },
-                    devices = new { type = "array", maxItems = 256, items = new { type = "object" } },
-                    ioCsv = new { type = "string", maxLength = 1024 * 1024 },
-                    points = new { type = "array", maxItems = 512, items = new { type = "object" } },
-                    alarms = new { type = "array", maxItems = 256, items = new { type = "object" } },
+                    steps = new { type = "array", minItems = 2, maxItems = 128, description = "最小 id 为待机步。省略 nextStepId 时按 id 顺序循环。",
+                        items = new { type = "object", additionalProperties = false, required = new[] { "id" },
+                            properties = new { id = step, name, description = text, timeoutMs = delay, nextStepId = step } } },
+                    devices = new { type = "array", minItems = 1, maxItems = 256,
+                        description = "analog_ai 使用 aiRaw、scaleMin、scaleMax。其他设备使用 diRun、diFault、doCmd。",
+                        items = new { type = "object", additionalProperties = false, required = new[] { "name" },
+                            properties = new { name, description = text, diRun = address, diFault = address, doCmd = address,
+                                aiRaw = address, scaleMin = scale, scaleMax = scale } } },
+                    outputPart = new { type = "string", @enum = new[] { "all", "sources", "tagTableXml", "watchTableXml", "watchEntries" }, @default = "all",
+                        description = "大批量 device_array 或 io_mapping 可分次取源码和变量表。监控表仅适用于 device_array。选择 XML 后可附加 xmlChunkIndex，响应为 xml 或 xmlChunk。" },
+                    xmlChunkIndex = LadV16XmlChunks.IndexSchema, expectedXmlSha256 = LadV16XmlChunks.HashSchema,
+                    watchPageIndex = new { type = "integer", minimum = 0, @default = 0, description = "device_array 监控表分页，按 watchPage.nextIndex 继续。" },
+                    ioCsv = new { type = "string", maxLength = 1024 * 1024, description = "与 points 二选一。支持变量表 CSV 及 kind、debounceMs、invert、scaleMin、scaleMax 列。" },
+                    points = new { type = "array", minItems = 1, maxItems = 512,
+                        items = new { type = "object", additionalProperties = false, required = new[] { "name", "address" },
+                            properties = new { name, address, dataType = new { type = "string", @enum = new[] { "Bool", "Int", "Word" } },
+                                kind = new { type = "string", @enum = new[] { "DI", "DO", "AI", "AO" } },
+                                description = text, comment = text, debounceMs = delay, invert = flag, scaleMin = scale, scaleMax = scale,
+                                externalAccessible = flag, externalVisible = flag, externalWritable = flag } } },
+                    alarms = new { type = "array", minItems = 1, maxItems = 256,
+                        items = new { type = "object", additionalProperties = false, required = new[] { "triggerSymbol" },
+                            properties = new { name, triggerSymbol = new { type = "string", minLength = 1, maxLength = 1024 },
+                                severity = new { type = "string", @enum = new[] { "Fault", "Warning" } }, latch = flag, delayMs = delay, message = text } } },
                     targetBlockName = new { type = "string", maxLength = 128 },
                     targetBlockType = new { type = "string", @enum = new[] { "FB", "FC" }, @default = "FB" },
                     testBenchName = new { type = "string", maxLength = 128 },
                     resultDbName = new { type = "string", maxLength = 128 },
-                    cases = new { type = "array", maxItems = 128, items = new { type = "object" } },
-                    template = new { type = "string", maxLength = 512 * 1024 },
-                    rows = new { type = "array", maxItems = 512, items = new { type = "object" } },
+                    cases = new { type = "array", minItems = 1, maxItems = 128,
+                        items = new { type = "object", additionalProperties = false, required = new[] { "expect" },
+                            properties = new { name = text, inputs = ports, expect = ports, settleCycles = new { type = "integer", minimum = 1, maximum = 32767 } } } },
+                    template = new { type = "string", minLength = 1, maxLength = 512 * 1024, description = "如 {{index1}} {{name}}。index 和 index1 保留，行中需提供其他占位符。" },
+                    rows = new { type = "array", minItems = 1, maxItems = 512, items = new { type = "object" } },
                     separator = new { type = "string", maxLength = 32, @default = "\n\n" }
                 }
             };
+        }
+
+        // Validate the entire pattern, including its CPU and tag addresses, before selecting a smaller reply.
+        internal static JsonElement Deliver(JsonElement args)
+        {
+            if (args.ValueKind != JsonValueKind.Object) return Run(args);
+            string part = GetString(args, "outputPart", "all");
+            bool xml = part == "tagTableXml" || part == "watchTableXml";
+            if (!xml && (args.TryGetProperty("xmlChunkIndex", out _) || args.TryGetProperty("expectedXmlSha256", out _)))
+                throw new ArgumentException("模板分段需要选择 outputPart=tagTableXml 或 watchTableXml。");
+            if (!xml && part != "all" && part != "sources" && part != "watchEntries")
+                throw new ArgumentException("outputPart 应为 all、sources、tagTableXml、watchTableXml 或 watchEntries。");
+
+            JsonElement Build(JsonElement request)
+            {
+                var result = LadV16Cpu.Generate("expand_plc_template_v16", request, Run);
+                if (part == "all") return result;
+                if (!result.TryGetProperty(part, out var chosen) || chosen.ValueKind == JsonValueKind.Null)
+                    throw new ArgumentException("当前模板没有 " + part + "。请检查 pattern 和设备地址配置。");
+                var output = result.EnumerateObject()
+                    .Where(p => p.Name != "sources" && p.Name != "tagTableXml" && p.Name != "watchTableXml" && p.Name != "watchEntries")
+                    .ToDictionary(p => p.Name, p => p.Value);
+                output["outputPart"] = ExtensionWire.Json(part);
+                output[xml ? "xml" : part] = chosen;
+                if (xml) output["sha256"] = ExtensionWire.Json(TextListDocument.Hash(chosen.GetString()!));
+                output["nextStep"] = ExtensionWire.Json(part == "sources"
+                    ? "如有物理变量，先取得并检查完整变量表。再按 sources 顺序预览源码。"
+                    : part == "tagTableXml" ? "先用 plc_preview_xml_import 预览完整变量表，再取 outputPart=sources 的源码。"
+                    : "按 watchPage.nextIndex 选择下一张监控表。原生预览请用 outputPart=watchEntries，将每张表对应的完整数组作为 plc_create_watch_table 的 entriesJson，并设置 dryRun=true。");
+                return ExtensionWire.Json(output);
+            }
+            return LadV16XmlChunks.Generate(args, Build);
         }
 
         public static JsonElement Run(JsonElement args)
         {
             if (args.ValueKind != JsonValueKind.Object)
                 throw new ArgumentException("expand_plc_template_v16 需要一个 JSON 对象参数。");
-            string pattern = GetString(args, "pattern", "").ToLowerInvariant();
+            string pattern = GetString(args, "pattern", "").Trim().ToLowerInvariant();
+            string fields = pattern switch {
+                "state_machine" => "blockName dbName includeEmergencyStop includePauseResume steps",
+                "device_array" => "groupName namingMode deviceType tagTableName watchTableName culture devices watchPageIndex outputPart",
+                "io_mapping" => "blockName dbName tagTableName culture points ioCsv outputPart",
+                "alarm_matrix" => "blockName dbName alarms",
+                "sil_testbench" => "targetBlockName targetBlockType testBenchName resultDbName culture cases",
+                "permissive_monitor" => "blockName conditions",
+                "custom_template" => "template rows separator",
+                _ => throw new ArgumentException("不支持的脚手架模式 pattern: " + pattern)
+            };
+            CheckFields(args, pattern, "pattern " + fields);
             switch (pattern)
             {
                 case "state_machine": return BuildStateMachine(args);
@@ -120,10 +193,32 @@ namespace SiemensMCPServer.Extensions
                 scope = "Diagnostic candidate. FirstMissing follows list priority, not incident chronology. Review cases independently." });
         }
 
+        private static void CheckFields(JsonElement obj, string label, string fields)
+        {
+            if (obj.ValueKind != JsonValueKind.Object) throw new ArgumentException(label + " 必须是 JSON 对象。");
+            var names = fields.Split(' ');
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in obj.EnumerateObject())
+            {
+                if (!names.Contains(item.Name, StringComparer.Ordinal))
+                    throw new ArgumentException(label + " 不支持字段 " + item.Name + "。" + ExtensionArguments.Suggest(item.Name, names));
+                if (!seen.Add(item.Name)) throw new ArgumentException(label + " 的字段重复 " + item.Name);
+            }
+        }
+
+        private static int Nonnegative(JsonElement obj, string prop)
+        {
+            int value = GetInt(obj, prop, 0);
+            if (value < 0) throw new ArgumentException(prop + " 必须为非负整数。");
+            return value;
+        }
+
         private static string SanitizeIdent(string raw, string fallback)
         {
             string s = (raw ?? "").Trim();
             if (s.Length == 0) s = fallback;
+            if (s.Length == 0) return "";
+            if (s.Length > 128 || s.Any(char.IsControl)) throw new ArgumentException("名称长度应为 1..128，不能包含控制字符。");
             var sb = new StringBuilder(s.Length);
             for (int i = 0; i < s.Length; i++)
             {
@@ -131,7 +226,7 @@ namespace SiemensMCPServer.Extensions
                 if (char.IsLetterOrDigit(c) || c == '_') sb.Append(c);
                 else sb.Append('_');
             }
-            if (sb.Length == 0 || char.IsDigit(sb[0])) sb.Insert(0, '_');
+            if (char.IsDigit(sb[0])) sb.Insert(0, '_');
             string cleaned = sb.ToString();
             if (cleaned.StartsWith("F_", StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("安全护栏拦截：脚手架禁止生成 F_ 前缀安全块或安全变量名: " + cleaned);
@@ -148,22 +243,27 @@ namespace SiemensMCPServer.Extensions
             bool hasEstop = GetBool(args, "includeEmergencyStop", true);
             bool hasPause = GetBool(args, "includePauseResume", true);
 
-            if (!args.TryGetProperty("steps", out var stepsEl) || stepsEl.ValueKind != JsonValueKind.Array || stepsEl.GetArrayLength() == 0)
-                throw new ArgumentException("state_machine 模式需要非空 steps 数组（每项含 id、name，可选 description、timeoutMs、nextStepId）。");
+            if (!args.TryGetProperty("steps", out var stepsEl) || stepsEl.ValueKind != JsonValueKind.Array || stepsEl.GetArrayLength() < 2)
+                throw new ArgumentException("state_machine 模式的 steps 需要待机及工作步，至少 2 步（每项含 id、name，可选 description、timeoutMs、nextStepId）。");
 
             var steps = new List<(int Id, string Name, string Desc, int TimeoutMs, int NextId)>();
             var seenIds = new HashSet<int>();
             foreach (var st in stepsEl.EnumerateArray())
             {
+                if (steps.Count >= 128) throw new ArgumentException("steps 不能超过 128 步。");
+                CheckFields(st, $"steps[{steps.Count}]", "id name description timeoutMs nextStepId");
                 int id = GetInt(st, "id", -1);
-                if (id < 0 || !seenIds.Add(id))
-                    throw new ArgumentException("steps 中每步必须具有唯一的非负整数 id。");
+                if (id < 0 || id > 32767 || !seenIds.Add(id))
+                    throw new ArgumentException("steps 中每步必须具有唯一的 Int 范围 id（0..32767）。");
                 string nm = SanitizeIdent(GetString(st, "name", "Step_" + id), "Step_" + id);
                 string desc = EscapeComment(GetString(st, "description", nm));
-                int timeoutMs = Math.Max(0, GetInt(st, "timeoutMs", 0));
-                int nextId = GetInt(st, "nextStepId", -1);
+                int timeoutMs = Nonnegative(st, "timeoutMs");
+                int nextId = st.TryGetProperty("nextStepId", out _) ? Nonnegative(st, "nextStepId") : -1;
                 steps.Add((id, nm, desc, timeoutMs, nextId));
             }
+            foreach (var step in steps)
+                if (step.NextId >= 0 && !seenIds.Contains(step.NextId))
+                    throw new ArgumentException($"步骤 {step.Id} 的 nextStepId={step.NextId} 不存在。请补充目标步骤或省略 nextStepId。");
             steps.Sort((a, b) => a.Id.CompareTo(b.Id));
 
             var fb = new StringBuilder();
@@ -190,38 +290,72 @@ namespace SiemensMCPServer.Extensions
             fb.AppendLine("      sPrevStep : Int := -1;");
             fb.AppendLine("      sStepTimer {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;");
             fb.AppendLine("      sStepTimeoutPt : Time := T#0ms;");
-            fb.AppendLine("      sStepChanged : Bool;");
+            fb.AppendLine("      sTimeoutFault : Bool := FALSE;");
+            fb.AppendLine("      sFaultCode : Int := 0;");
+            fb.AppendLine("      sStartHeld : Bool;");
+            fb.AppendLine("      sStartEdge : Bool;");
+            fb.AppendLine("   END_VAR");
+            fb.AppendLine("   VAR_TEMP");
+            fb.AppendLine("      tStopRequested : Bool;");
             fb.AppendLine("   END_VAR");
             fb.AppendLine("BEGIN");
-            fb.AppendLine("   REGION Safety_And_Control");
+            // Ordinary sequencing example only. Stop/reset win over a simultaneous start.
+            // Consume the start edge even while inhibited, so holding Start cannot restart a stopped sequence.
+            fb.AppendLine("   REGION Sequence_Control");
+            fb.AppendLine("      #qRunning := (#sStep <> " + steps[0].Id + ");");
+            fb.AppendLine("      #sStartEdge := #iStart AND NOT #sStartHeld;");
+            fb.AppendLine("      #sStartHeld := #iStart;");
             if (hasEstop)
             {
                 fb.AppendLine("      IF NOT #iEmergencyStopOk THEN");
-                fb.AppendLine("         #sStep := " + steps[0].Id + ";");
-                fb.AppendLine("         #qRunning := FALSE;");
-                fb.AppendLine("         #qFaultCode := 9001;");
-                fb.AppendLine("         #qCurrentStep := #sStep;");
-                fb.AppendLine("         RETURN;");
-                fb.AppendLine("      END_IF;");
+                fb.AppendLine("         #sFaultCode := 9001;");
+                fb.AppendLine("      ELSIF #iReset THEN");
             }
-            fb.AppendLine("      IF #iReset THEN");
-            fb.AppendLine("         #qTimeoutFault := FALSE;");
-            fb.AppendLine("         #qFaultCode := 0;");
+            else fb.AppendLine("      IF #iReset THEN");
+            fb.AppendLine("         #sTimeoutFault := FALSE;");
+            fb.AppendLine("         #sFaultCode := 0;");
             fb.AppendLine("      END_IF;");
-            fb.AppendLine("      IF #iStop THEN");
+            fb.AppendLine("      #qTimeoutFault := #sTimeoutFault;");
+            fb.AppendLine("      #qFaultCode := #sFaultCode;");
+            fb.AppendLine("      #tStopRequested := #iStop OR #iReset OR #qTimeoutFault OR (#qFaultCode <> 0);");
+            fb.AppendLine("   END_REGION");
+            fb.AppendLine();
+            // Exactly one timer invocation on every path, including pause and reset scans.
+            fb.AppendLine("   REGION Step_Timeout_Monitor");
+            fb.AppendLine("      CASE #sStep OF");
+            foreach (var step in steps.Skip(1))
+                fb.AppendLine("         " + step.Id + ": #sStepTimeoutPt := T#" + step.TimeoutMs + "ms;");
+            fb.AppendLine("         ELSE #sStepTimeoutPt := T#0ms;");
+            fb.AppendLine("      END_CASE;");
+            fb.AppendLine("      #sStepTimer(IN := NOT #tStopRequested AND " + (hasPause ? "NOT #iPause AND " : "") +
+                "(#sStep = #sPrevStep) AND (#sStepTimeoutPt > T#0ms), PT := #sStepTimeoutPt);");
+            fb.AppendLine("      IF #tStopRequested THEN");
             fb.AppendLine("         #sStep := " + steps[0].Id + ";");
+            fb.AppendLine("         #sPrevStep := -1;");
             fb.AppendLine("         #qRunning := FALSE;");
+            if (hasPause) fb.AppendLine("         #qPaused := FALSE;");
+            fb.AppendLine("         #qCurrentStep := #sStep;");
+            fb.AppendLine("         RETURN;");
             fb.AppendLine("      END_IF;");
             if (hasPause)
             {
                 fb.AppendLine("      #qPaused := #iPause AND #qRunning;");
-                fb.AppendLine("      IF #qPaused THEN");
+                fb.AppendLine("      IF #iPause THEN");
                 fb.AppendLine("         #qCurrentStep := #sStep;");
                 fb.AppendLine("         RETURN;");
                 fb.AppendLine("      END_IF;");
             }
-            fb.AppendLine("      #sStepChanged := (#sStep <> #sPrevStep);");
             fb.AppendLine("      #sPrevStep := #sStep;");
+            fb.AppendLine("      IF #sStepTimer.Q THEN");
+            fb.AppendLine("         #sTimeoutFault := TRUE;");
+            fb.AppendLine("         #sFaultCode := #sStep;");
+            fb.AppendLine("         #qTimeoutFault := #sTimeoutFault;");
+            fb.AppendLine("         #qFaultCode := #sFaultCode;");
+            fb.AppendLine("         #qRunning := FALSE;");
+            fb.AppendLine("         #sStep := " + steps[0].Id + ";");
+            fb.AppendLine("         #qCurrentStep := #sStep;");
+            fb.AppendLine("         RETURN;");
+            fb.AppendLine("      END_IF;");
             fb.AppendLine("   END_REGION");
             fb.AppendLine();
             fb.AppendLine("   REGION State_Transition");
@@ -231,18 +365,14 @@ namespace SiemensMCPServer.Extensions
                 var st = steps[i];
                 int autoNext = st.NextId >= 0 ? st.NextId : (i + 1 < steps.Count ? steps[i + 1].Id : steps[0].Id);
                 fb.AppendLine("         " + st.Id + ": // " + st.Name + " - " + st.Desc);
-                fb.AppendLine("            #sStepTimeoutPt := T#" + st.TimeoutMs + "ms;");
                 if (i == 0)
                 {
-                    fb.AppendLine("            #qRunning := FALSE;");
-                    fb.AppendLine("            IF #iStart AND NOT #qTimeoutFault THEN");
-                    fb.AppendLine("               #qRunning := TRUE;");
+                    fb.AppendLine("            IF #sStartEdge THEN");
                     fb.AppendLine("               #sStep := " + autoNext + ";");
                     fb.AppendLine("            END_IF;");
                 }
                 else
                 {
-                    fb.AppendLine("            #qRunning := TRUE;");
                     fb.AppendLine("            // TODO: 在此编写当前步输出动作");
                     fb.AppendLine("            IF #iStepPermissive THEN");
                     fb.AppendLine("               #sStep := " + autoNext + ";");
@@ -252,17 +382,10 @@ namespace SiemensMCPServer.Extensions
             fb.AppendLine("         ELSE");
             fb.AppendLine("            #sStep := " + steps[0].Id + ";");
             fb.AppendLine("            #qRunning := FALSE;");
-            fb.AppendLine("            #qFaultCode := 9999;");
+            fb.AppendLine("            #sFaultCode := 9999;");
+            fb.AppendLine("            #qFaultCode := #sFaultCode;");
             fb.AppendLine("      END_CASE;");
-            fb.AppendLine("   END_REGION");
-            fb.AppendLine();
-            fb.AppendLine("   REGION Step_Timeout_Monitor");
-            fb.AppendLine("      #sStepTimer(IN := (#qRunning AND (#sStepTimeoutPt > T#0ms) AND NOT #sStepChanged),");
-            fb.AppendLine("                  PT := #sStepTimeoutPt);");
-            fb.AppendLine("      IF #sStepTimer.Q THEN");
-            fb.AppendLine("         #qTimeoutFault := TRUE;");
-            fb.AppendLine("         #qFaultCode := #sStep;");
-            fb.AppendLine("      END_IF;");
+            fb.AppendLine("      #qRunning := (#sStep <> " + steps[0].Id + ");");
             fb.AppendLine("      #qCurrentStep := #sStep;");
             fb.AppendLine("   END_REGION");
             fb.AppendLine("END_FUNCTION_BLOCK");
@@ -285,11 +408,12 @@ namespace SiemensMCPServer.Extensions
             {
                 format = "tia-plc-scaffold-v16-v1",
                 pattern = "state_machine",
-                stepCount = steps.Count,
+                stepCount = steps.Count, idleStep = steps[0].Id,
+                controlNotes = "普通顺控示例。停止、复位和故障优先，需重新触发启动上升沿。暂停会重置当前步计时，工作步超时先记录原步号再回待机。示例不实现安全功能。",
                 sources,
                 hmiTextListEntries = steps.Select(s => new { value = s.Id, name = s.Name, text = s.Desc }).ToArray(),
                 nativeCompileVerified = false,
-                nextStep = "可直接将 sources 传入 lint_scl_v16 预检或 plc_batch_generate_sources 一键导入生成。"
+                nextStep = "将 sources 传入 lint_scl_v16 的 files 预检。原生模式使用 plc_batch_generate_sources（dryRun=true）预览，核对差异并获授权后才应用。"
             });
         }
 
@@ -297,7 +421,15 @@ namespace SiemensMCPServer.Extensions
         private static JsonElement BuildDeviceArray(JsonElement args)
         {
             string group = SanitizeIdent(GetString(args, "groupName", "Line1"), "Line1");
-            string devType = GetString(args, "deviceType", "motor").ToLowerInvariant();
+            string devType = GetString(args, "deviceType", "motor").Trim().ToLowerInvariant();
+            if (devType != "motor" && devType != "valve" && devType != "cylinder" && devType != "analog_ai")
+                throw new ArgumentException("deviceType 仅支持 motor、valve、cylinder、analog_ai。");
+            string namingMode = GetString(args, "namingMode", "group");
+            if (namingMode != "group" && namingMode != "legacy")
+                throw new ArgumentException("device_array 的 namingMode 应为 group 或 legacy。");
+            string prefix = namingMode == "group" ? group + "_" : "";
+            bool isAnalog = devType == "analog_ai";
+            int watchPageIndex = Nonnegative(args, "watchPageIndex");
             string culture = GetString(args, "culture", "zh-CN");
             string tagTableName = GetString(args, "tagTableName", "Tags_" + group);
             string watchTableName = GetString(args, "watchTableName", "Watch_" + group);
@@ -309,24 +441,32 @@ namespace SiemensMCPServer.Extensions
             var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in devsEl.EnumerateArray())
             {
+                if (devices.Count >= 256) throw new ArgumentException("devices 不能超过 256 台。");
+                string label = $"devices[{devices.Count}]";
+                CheckFields(d, label, isAnalog ? "name description aiRaw scaleMin scaleMax" : "name description diRun diFault doCmd");
                 string nm = SanitizeIdent(GetString(d, "name", ""), "");
                 if (nm.Length == 0 || !seenNames.Add(nm))
                     throw new ArgumentException("devices 中每台设备必须具有唯一的 name。");
-                devices.Add((
-                    nm,
-                    EscapeComment(GetString(d, "description", nm)),
-                    GetString(d, "diRun", "").Trim(),
-                    GetString(d, "diFault", "").Trim(),
-                    GetString(d, "doCmd", "").Trim(),
-                    GetString(d, "aiRaw", "").Trim(),
-                    GetDouble(d, "scaleMin", 0.0),
-                    GetDouble(d, "scaleMax", 100.0)));
+                if (nm.Length + "inst_".Length > 128)
+                    throw new ArgumentException(label + ".name 加上实例前缀 inst_ 后超过 128 个字符。");
+                string Address(string field, string kind)
+                {
+                    string addr = GetString(d, field, "").Trim();
+                    if (addr.Length != 0) ValidateIoKind(addr, kind, label + "." + field + " " + addr);
+                    return addr;
+                }
+                double min = GetDouble(d, "scaleMin", 0), max = GetDouble(d, "scaleMax", 100);
+                if (isAnalog) CheckScale(min, max, label);
+                devices.Add((nm, EscapeComment(GetString(d, "description", nm)), Address("diRun", "DI"),
+                    Address("diFault", "DI"), Address("doCmd", "DO"), Address("aiRaw", "AI"), min, max));
             }
 
             string udtName = "UDT_" + char.ToUpperInvariant(devType[0]) + devType.Substring(1) + "_" + group;
-            string unitFbName = "FB_" + char.ToUpperInvariant(devType[0]) + devType.Substring(1) + "_Ctrl";
+            string unitFbName = "FB_" + prefix + char.ToUpperInvariant(devType[0]) + devType.Substring(1) + "_Ctrl";
             string mgrFbName = "FB_" + group + "_Manager";
             string dbName = "DB_" + group + "_Data";
+            if (new[] { udtName + ".udt", unitFbName + ".scl", mgrFbName + ".scl", dbName + ".db" }.Any(n => n.Length > 128))
+                throw new ArgumentException("groupName 太长，生成的组内源码名称将超过 128 个字符。请缩短组名。");
 
             var udt = new StringBuilder();
             var unitFb = new StringBuilder();
@@ -334,8 +474,6 @@ namespace SiemensMCPServer.Extensions
             var db = new StringBuilder();
             var tags = new List<LadV16TagTableBuilder.TagEntry>();
             var watchEntries = new List<LadV16WatchTable.WatchEntry>();
-
-            bool isAnalog = devType == "analog_ai";
 
             // 生成 UDT
             udt.AppendLine("TYPE \"" + udtName + "\"");
@@ -463,7 +601,7 @@ namespace SiemensMCPServer.Extensions
                 watchEntries.Add(new LadV16WatchTable.WatchEntry { Kind = "comment", Comment = "=== " + d.Name + " (" + d.Desc + ") ===" });
                 if (isAnalog)
                 {
-                    string rawSym = "AI_" + d.Name + "_Raw";
+                    string rawSym = "AI_" + prefix + d.Name + "_Raw";
                     if (d.AiRaw.Length > 0)
                     {
                         tags.Add(new LadV16TagTableBuilder.TagEntry { Name = rawSym, Address = d.AiRaw, DataType = "Int", Comment = d.Desc + " 模拟量原始值" });
@@ -475,9 +613,9 @@ namespace SiemensMCPServer.Extensions
                 }
                 else
                 {
-                    string runSym = "DI_" + d.Name + "_Run";
-                    string fltSym = "DI_" + d.Name + "_Fault";
-                    string cmdSym = "DO_" + d.Name + "_Cmd";
+                    string runSym = "DI_" + prefix + d.Name + "_Run";
+                    string fltSym = "DI_" + prefix + d.Name + "_Fault";
+                    string cmdSym = "DO_" + prefix + d.Name + "_Cmd";
                     if (d.DiRun.Length > 0) tags.Add(new LadV16TagTableBuilder.TagEntry { Name = runSym, Address = d.DiRun, DataType = "Bool", Comment = d.Desc + " 运行反馈" });
                     if (d.DiFault.Length > 0) tags.Add(new LadV16TagTableBuilder.TagEntry { Name = fltSym, Address = d.DiFault, DataType = "Bool", Comment = d.Desc + " 故障反馈" });
                     if (d.DoCmd.Length > 0) tags.Add(new LadV16TagTableBuilder.TagEntry { Name = cmdSym, Address = d.DoCmd, DataType = "Bool", Comment = d.Desc + " 启动命令" });
@@ -498,15 +636,23 @@ namespace SiemensMCPServer.Extensions
             {
                 tagTableXml = LadV16TagTableBuilder.BuildXml(tagTableName, tags, null, culture, true).xml;
             }
-            string watchTableXml = LadV16WatchTable.BuildXml(watchTableName, watchEntries.Take(512).ToArray(), culture).xml;
+            // Never truncate the tail of a device group, or split its watch rows across tables.
+            int entriesPerDevice = isAnalog ? 3 : 4;
+            int devicesPerPage = 512 / entriesPerDevice;
+            int watchPageCount = (devices.Count + devicesPerPage - 1) / devicesPerPage;
+            if (watchPageIndex >= watchPageCount) throw new ArgumentException("watchPageIndex 有效范围为 0.." + (watchPageCount - 1) + "。");
+            int firstDevice = watchPageIndex * devicesPerPage;
+            var watchRows = watchEntries.Skip(firstDevice * entriesPerDevice).Take(devicesPerPage * entriesPerDevice).ToArray();
+            if (watchPageCount > 1) watchTableName += "_" + (watchPageIndex + 1);
+            string watchTableXml = LadV16WatchTable.BuildXml(watchTableName, watchRows, culture).xml;
 
-            // 按依赖顺序返回（UDT -> 单设备 FB -> 管理 FB -> DB）
+            // 管理 FB 同时引用单设备 FB 和全局 DB。
             var sources = new[]
             {
                 new { name = udtName + ".udt", language = "UDT", code = udt.ToString() },
                 new { name = unitFbName + ".scl", language = "SCL", code = unitFb.ToString() },
-                new { name = mgrFbName + ".scl", language = "SCL", code = mgrFb.ToString() },
-                new { name = dbName + ".db", language = "DB", code = db.ToString() }
+                new { name = dbName + ".db", language = "DB", code = db.ToString() },
+                new { name = mgrFbName + ".scl", language = "SCL", code = mgrFb.ToString() }
             };
 
             return ExtensionWire.Json(new
@@ -514,6 +660,9 @@ namespace SiemensMCPServer.Extensions
                 format = "tia-plc-scaffold-v16-v1",
                 pattern = "device_array",
                 deviceType = devType,
+                groupName = group,
+                namingMode,
+                unitFbName,
                 deviceCount = devices.Count,
                 sources,
                 tagTableName = tags.Count > 0 ? tagTableName : null,
@@ -521,8 +670,17 @@ namespace SiemensMCPServer.Extensions
                 tagTableXml,
                 watchTableName,
                 watchTableXml,
+                watchEntries = GetString(args, "outputPart", "all") == "watchEntries" ? watchRows : null,
+                watchPage = new {
+                    index = watchPageIndex, count = watchPageCount, firstDeviceIndex = firstDevice,
+                    deviceCount = watchRows.Length / entriesPerDevice, entryCount = watchRows.Length,
+                    hasMore = watchPageIndex + 1 < watchPageCount,
+                    nextIndex = watchPageIndex + 1 < watchPageCount ? (int?)(watchPageIndex + 1) : null
+                },
                 nativeCompileVerified = false,
-                nextStep = "源码已按 UDT→FB→DB 拓扑排序，可直接传入 plc_batch_generate_sources；变量表与监控表 XML 可直接通过 plc_apply_engineering 导入。"
+                nextStep = (namingMode == "legacy" ? "旧命名在多组间可能重复，导入前请核对同名块与变量。" : "") +
+                    (watchPageCount > 1 ? "按 watchPage.nextIndex 传入 watchPageIndex，收齐全部监控表。每页源码和变量表相同，只需处理一次。" : "") +
+                    "变量表先用 plc_preview_xml_import 预览。源码已按 UDT→单设备 FB→全局 DB→管理 FB 排序，请用 plc_batch_generate_sources（dryRun=true）预览源码。监控表请用 outputPart=watchEntries 取得条目，交给 plc_create_watch_table（dryRun=true）预览。核对差异并获授权后才应用。"
             });
         }
 
@@ -534,44 +692,86 @@ namespace SiemensMCPServer.Extensions
             string culture = GetString(args, "culture", "zh-CN");
             string tagTableName = GetString(args, "tagTableName", "Tags_IO");
 
-            var points = new List<(string Name, string Address, string DataType, string Kind, string Desc, int DebounceMs, bool Invert, double Min, double Max)>();
-            if (args.TryGetProperty("points", out var ptsEl) && ptsEl.ValueKind == JsonValueKind.Array && ptsEl.GetArrayLength() > 0)
+            var points = new List<(string Name, string Kind, string Desc, int DebounceMs, bool Invert, double Min, double Max, bool Word)>();
+            var tagEntries = new List<LadV16TagTableBuilder.TagEntry>();
+            var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void AddPoint(LadV16TagTableBuilder.TagEntry tag, string location, string kind, int debounce, bool invert, double min, double max)
             {
+                if (points.Count >= 512) throw new ArgumentException("io_mapping 最多支持 512 个点。");
+                string name = tag.Name.Trim();
+                if (name.Length == 0 || SanitizeIdent(name, "") != name)
+                    throw new ArgumentException(location + " 需要有效的 SCL 变量名 name。");
+                string address = LadV16Io.NormalizeAddress(tag.Address);
+                string label = location + " " + name + " " + address;
+                kind = ValidateIoKind(address, kind, label);
+                bool analog = kind == "AI" || kind == "AO";
+                string type = tag.DataType.Trim();
+                if (type.Length == 0) type = analog ? "Int" : "Bool";
+                bool word = string.Equals(type, "Word", StringComparison.OrdinalIgnoreCase);
+                if (analog ? !word && !string.Equals(type, "Int", StringComparison.OrdinalIgnoreCase)
+                           : !string.Equals(type, "Bool", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(label + " 的 dataType 不匹配。数字量使用 Bool，模拟量原始值使用 Int 或 Word。");
+                if (kind != "DI" && (debounce > 0 || invert))
+                    throw new ArgumentException(label + " 只有 DI 支持 debounceMs 和 invert。");
+                if (analog) CheckScale(min, max, label);
+                else if (min != 0 || max != 100) throw new ArgumentException(label + " 只有 AI/AO 支持量程。");
+                string[] suffixes = kind switch {
+                    "AI" => new[] { "_Eng", "_WireBreak" }, "AO" => new[] { "_Sp" },
+                    "DO" => new[] { "_Cmd", "_ForceManual" }, _ => new[] { "" }
+                };
+                foreach (string suffix in suffixes)
+                    if ((name + suffix).Length > 128 || !members.Add(name + suffix))
+                        throw new ArgumentException(label + " 生成的 DB 成员重复或过长 " + name + suffix);
+                tag.Address = address;
+                tag.Name = name;
+                tag.DataType = analog ? word ? "Word" : "Int" : "Bool";
+                points.Add((name, kind, EscapeComment(tag.Comment), debounce, invert, min, max, word));
+                tagEntries.Add(tag);
+            }
+
+            string csv = GetString(args, "ioCsv", "");
+            if (args.TryGetProperty("points", out var ptsEl))
+            {
+                if (!string.IsNullOrWhiteSpace(csv)) throw new ArgumentException("请在 points 和 ioCsv 中只选择一种点表来源。");
+                if (ptsEl.ValueKind != JsonValueKind.Array) throw new ArgumentException("points 必须为数组。");
                 foreach (var p in ptsEl.EnumerateArray())
                 {
-                    string nm = SanitizeIdent(GetString(p, "name", ""), "");
-                    string addr = GetString(p, "address", "").Trim();
-                    if (nm.Length == 0 || addr.Length == 0)
-                        throw new ArgumentException("points 每项必须包含 name 和 address。");
-                    string dt = GetString(p, "dataType", "");
-                    string kind = GetString(p, "kind", "").ToUpperInvariant();
-                    if (kind.Length == 0) kind = InferIoKind(addr, dt);
-                    if (dt.Length == 0) dt = (kind == "AI" || kind == "AO") ? "Int" : "Bool";
-                    points.Add((nm, addr, dt, kind, EscapeComment(GetString(p, "description", nm)),
-                        Math.Max(0, GetInt(p, "debounceMs", 0)),
-                        GetBool(p, "invert", false),
-                        GetDouble(p, "scaleMin", 0.0),
-                        GetDouble(p, "scaleMax", 100.0)));
+                    string label = $"points[{points.Count}]";
+                    CheckFields(p, label, "name address dataType kind description comment debounceMs invert scaleMin scaleMax externalAccessible externalVisible externalWritable");
+                    string name = GetString(p, "name", "");
+                    if (p.TryGetProperty("description", out _) && p.TryGetProperty("comment", out _))
+                        throw new ArgumentException(label + " 请只保留 description 或 comment。");
+                    var tag = new LadV16TagTableBuilder.TagEntry {
+                        Name = name, Address = GetString(p, "address", ""), DataType = GetString(p, "dataType", ""),
+                        Comment = GetString(p, "description", GetString(p, "comment", name)),
+                        ExternalAccessible = GetBool(p, "externalAccessible", true), ExternalVisible = GetBool(p, "externalVisible", true),
+                        ExternalWritable = GetBool(p, "externalWritable", true)
+                    };
+                    AddPoint(tag, label, GetString(p, "kind", ""), Nonnegative(p, "debounceMs"), GetBool(p, "invert", false),
+                        GetDouble(p, "scaleMin", 0), GetDouble(p, "scaleMax", 100));
                 }
             }
-            else if (!string.IsNullOrWhiteSpace(GetString(args, "ioCsv", "")))
+            else if (!string.IsNullOrWhiteSpace(csv))
             {
-                string csv = GetString(args, "ioCsv", "");
-                string[] lines = csv.TrimStart('\uFEFF').Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-                foreach (string line in lines.Skip(1))
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    string[] cols = line.Split(',', ';', '\t');
-                    if (cols.Length < 2) continue;
-                    string nm = SanitizeIdent(cols[0], "");
-                    string addr = cols[1].Trim();
-                    if (nm.Length == 0 || addr.Length == 0) continue;
-                    string dt = cols.Length > 2 && !string.IsNullOrWhiteSpace(cols[2]) ? cols[2].Trim() : "";
-                    string desc = cols.Length > 3 ? EscapeComment(cols[3]) : nm;
-                    string kind = InferIoKind(addr, dt);
-                    if (dt.Length == 0) dt = (kind == "AI" || kind == "AO") ? "Int" : "Bool";
-                    points.Add((nm, addr, dt, kind, desc, 0, false, 0.0, 100.0));
-                }
+                if (csv.Length > 1024 * 1024) throw new ArgumentException("ioCsv 最多支持 1048576 个字符。");
+                LadV16TagTableBuilder.ParseTagsFromCsv(csv, (tag, line, field) => {
+                    string label = $"CSV 第 {line} 行";
+                    double Scale(string key, double fallback)
+                    {
+                        if (field(key) == "") return fallback;
+                        if (!double.TryParse(field(key), NumberStyles.Float, CultureInfo.InvariantCulture, out double number))
+                            throw new ArgumentException(label + " " + key + " 必须为数字。");
+                        return number;
+                    }
+                    int debounce = 0;
+                    if (field("debounceMs") != "" && !int.TryParse(field("debounceMs"), NumberStyles.None, CultureInfo.InvariantCulture, out debounce))
+                        throw new ArgumentException(label + " debounceMs 必须为非负整数。");
+                    bool invert = field("invert").ToLowerInvariant() switch {
+                        "true" or "1" or "是" or "yes" => true, "false" or "0" or "否" or "no" or "" => false,
+                        _ => throw new ArgumentException(label + " invert 需要 true/false、1/0 或 是/否。")
+                    };
+                    AddPoint(tag, label, field("kind"), debounce, invert, Scale("scaleMin", 0), Scale("scaleMax", 100));
+                });
             }
 
             if (points.Count == 0)
@@ -647,8 +847,9 @@ namespace SiemensMCPServer.Extensions
             fb.AppendLine("   REGION AI_Mapping");
             foreach (var p in points.Where(x => x.Kind == "AI"))
             {
-                fb.AppendLine("      \"" + dbName + "\"." + p.Name + "_WireBreak := (\"" + p.Name + "\" < -6912) OR (\"" + p.Name + "\" > 32511);");
-                fb.AppendLine("      #tNorm := NORM_X(MIN := 0, VALUE := \"" + p.Name + "\", MAX := 27648);");
+                string raw = p.Word ? "WORD_TO_INT(\"" + p.Name + "\")" : "\"" + p.Name + "\"";
+                fb.AppendLine("      \"" + dbName + "\"." + p.Name + "_WireBreak := (" + raw + " < -6912) OR (" + raw + " > 32511);");
+                fb.AppendLine("      #tNorm := NORM_X(MIN := 0, VALUE := " + raw + ", MAX := 27648);");
                 fb.AppendLine("      \"" + dbName + "\"." + p.Name + "_Eng := SCALE_X(MIN := " + FormatReal(p.Min) + ", VALUE := #tNorm, MAX := " + FormatReal(p.Max) + ");");
             }
             fb.AppendLine("   END_REGION");
@@ -665,18 +866,12 @@ namespace SiemensMCPServer.Extensions
             {
                 fb.AppendLine("      #tClamped := LIMIT(MN := " + FormatReal(p.Min) + ", IN := \"" + dbName + "\"." + p.Name + "_Sp, MX := " + FormatReal(p.Max) + ");");
                 fb.AppendLine("      #tNorm := NORM_X(MIN := " + FormatReal(p.Min) + ", VALUE := #tClamped, MAX := " + FormatReal(p.Max) + ");");
-                fb.AppendLine("      \"" + p.Name + "\" := REAL_TO_INT(SCALE_X(MIN := 0.0, VALUE := #tNorm, MAX := 27648.0));");
+                string raw = "REAL_TO_INT(SCALE_X(MIN := REAL#0.0, VALUE := #tNorm, MAX := REAL#27648.0))";
+                fb.AppendLine("      \"" + p.Name + "\" := " + (p.Word ? "INT_TO_WORD(" + raw + ")" : raw) + ";");
             }
             fb.AppendLine("   END_REGION");
             fb.AppendLine("END_FUNCTION_BLOCK");
 
-            var tagEntries = points.Select(p => new LadV16TagTableBuilder.TagEntry
-            {
-                Name = p.Name,
-                Address = p.Address,
-                DataType = p.DataType,
-                Comment = p.Desc
-            }).ToList();
             string tagTableXml = LadV16TagTableBuilder.BuildXml(tagTableName, tagEntries, null, culture, true).xml;
 
             var sources = new[]
@@ -697,13 +892,25 @@ namespace SiemensMCPServer.Extensions
             });
         }
 
-        private static string InferIoKind(string address, string dataType)
+        private static string ValidateIoKind(string address, string kind, string label)
         {
-            string a = (address ?? "").Trim().ToUpperInvariant();
-            if (a.StartsWith("%", StringComparison.Ordinal)) a = a.Substring(1);
-            bool isWord = a.Length >= 2 && (a[1] == 'W' || a[1] == 'D') || string.Equals(dataType, "Int", StringComparison.OrdinalIgnoreCase) || string.Equals(dataType, "Word", StringComparison.OrdinalIgnoreCase);
-            if (a.StartsWith("Q", StringComparison.Ordinal)) return isWord ? "AO" : "DO";
-            return isWord ? "AI" : "DI";
+            kind = kind.Trim().ToUpperInvariant();
+            if (!LadV16ProductionAudit.TryParseMemoryBitRange(address, out char area, out long start, out long end) ||
+                (end - start != 0 && end - start != 15))
+                throw new ArgumentException(label + " 需要位地址或 16 位模拟量原始地址，如 %I0.0、%QW2。");
+            if (kind == "" && area == 'M') throw new ArgumentException(label + " M 区没有硬件方向，请显式指定 kind。");
+            bool output = area == 'Q' || area == 'M' && (kind == "DO" || kind == "AO");
+            string inferred = (end == start ? "D" : "A") + (output ? "O" : "I");
+            if (kind != "" && kind != inferred)
+                throw new ArgumentException(label + " 与 kind=" + kind + " 不匹配，按地址应为 " + inferred + "。");
+            return inferred;
+        }
+
+        private static void CheckScale(double min, double max, string label)
+        {
+            if (double.IsNaN(min) || double.IsNaN(max) || Math.Abs(min) > float.MaxValue || Math.Abs(max) > float.MaxValue ||
+                (float)min >= (float)max || (min != 0 && (float)min == 0) || (max != 0 && (float)max == 0))
+                throw new ArgumentException(label + " 量程必须可以表示为 REAL，且 scaleMin < scaleMax。");
         }
 
         // ==================== 4. 报警矩阵生成器 ====================
@@ -720,13 +927,22 @@ namespace SiemensMCPServer.Extensions
             int idx = 0;
             foreach (var a in alarmsEl.EnumerateArray())
             {
+                if (idx >= 256) throw new ArgumentException("alarms 不能超过 256 条。");
+                CheckFields(a, $"alarms[{idx}]", "name triggerSymbol severity latch delayMs message");
                 string nm = SanitizeIdent(GetString(a, "name", "Alarm_" + (idx + 1)), "Alarm_" + (idx + 1));
+                if (new[] { "AnyFault", "AnyWarning", "AlarmWords" }.Contains(nm, StringComparer.OrdinalIgnoreCase))
+                    throw new ArgumentException("报警名称与生成的 DB 字段冲突 " + nm);
                 if (!seen.Add(nm)) throw new ArgumentException("alarms 存在重复报警名: " + nm);
-                string trig = GetString(a, "triggerSymbol", "FALSE").Trim();
-                if (trig.Length == 0) trig = "FALSE";
-                string sev = GetString(a, "severity", "Fault");
+                string trig = GetString(a, "triggerSymbol", "").Trim();
+                if (trig.Length == 0 || trig.Length > 1024 || trig.Any(char.IsControl) || trig.Contains(";") ||
+                    trig.Contains("//") || trig.Contains("(*") || trig.Contains("*)") || trig.Contains(":="))
+                    throw new ArgumentException($"alarms[{idx}].triggerSymbol 必须提供单行布尔表达式，不包含赋值、分号或注释。");
+                string sev = GetString(a, "severity", "Fault").Trim().ToLowerInvariant() switch {
+                    "fault" => "Fault", "warning" => "Warning",
+                    _ => throw new ArgumentException($"alarms[{idx}].severity 仅支持 Fault 或 Warning。")
+                };
                 bool latch = GetBool(a, "latch", true);
-                int delayMs = Math.Max(0, GetInt(a, "delayMs", 0));
+                int delayMs = Nonnegative(a, "delayMs");
                 string msg = EscapeComment(GetString(a, "message", nm));
                 alarms.Add((idx, nm, trig, sev, latch, delayMs, msg));
                 idx++;
@@ -852,6 +1068,18 @@ namespace SiemensMCPServer.Extensions
                     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
                     throw new ArgumentException("Use a scalar SCL test literal for " + pair.Key);
                 string type = InferSclType(literal);
+                if (type == "Int" && !short.TryParse(literal, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) type = "DInt";
+                if (type == "DInt" && !int.TryParse(literal, NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
+                    throw new ArgumentException("Integer outside DInt range: " + pair.Key);
+                if (type == "Real" && (!float.TryParse(literal, NumberStyles.Float, CultureInfo.InvariantCulture, out float number)
+                    || float.IsInfinity(number) || float.IsNaN(number)))
+                    throw new ArgumentException("REAL literal is out of range: " + pair.Key);
+                if (ports.TryGetValue(pair.Key, out string? integerType) && (type == "Int" || type == "DInt") &&
+                    (integerType == "Int" || integerType == "DInt"))
+                {
+                    if (type == "DInt") ports[pair.Key] = type;
+                    continue;
+                }
                 if (ports.TryGetValue(pair.Key, out string? previous) && previous != type)
                     throw new ArgumentException("Use the same literal type across cases: " + pair.Key);
                 ports[pair.Key] = type;
@@ -860,7 +1088,9 @@ namespace SiemensMCPServer.Extensions
 
         private static JsonElement BuildSilTestBench(JsonElement args)
         {
-            string targetBlock = SanitizeIdent(GetString(args, "targetBlockName", ""), "");
+            string targetBlock = GetString(args, "targetBlockName", "").Trim();
+            if (SanitizeIdent(targetBlock, "") != targetBlock)
+                throw new ArgumentException("targetBlockName 必须是原始可用的 SCL 标识符，不能自动改名。");
             if (targetBlock.Length == 0)
                 throw new ArgumentException("sil_testbench 模式必须提供 targetBlockName。");
             string targetType = GetString(args, "targetBlockType", "FB").ToUpperInvariant();
@@ -881,6 +1111,7 @@ namespace SiemensMCPServer.Extensions
             int cIdx = 0;
             foreach (var c in casesEl.EnumerateArray())
             {
+                CheckFields(c, $"cases[{cIdx}]", "name inputs settleCycles expect");
                 cIdx++;
                 string cname = EscapeComment(GetString(c, "name", "Case_" + cIdx));
                 int settle = Math.Max(1, GetInt(c, "settleCycles", 1));
@@ -891,6 +1122,8 @@ namespace SiemensMCPServer.Extensions
                 cases.Add((cname, ins, settle, exps));
             }
 
+            if (allInputs.Count > 128 || allOutputs.Count > 128)
+                throw new ArgumentException("Use up to 128 unique input and output ports across all cases.");
             if (allInputs.Keys.Intersect(allOutputs.Keys, StringComparer.OrdinalIgnoreCase).Any() ||
                 allInputs.Keys.Concat(allOutputs.Keys).Any(k => k.Length > 100 || SanitizeIdent(k, "") != k))
                 throw new ArgumentException("Use distinct SCL input/output identifiers up to 100 characters.");
@@ -1032,7 +1265,7 @@ namespace SiemensMCPServer.Extensions
                 sources,
                 watchTableXml = watchXml,
                 nativeCompileVerified = false,
-                nextStep = "请导入并调用该测试台 FB，下载至 PLCSIM 后置位 StartTest := TRUE 即可自动跑完所有用例。"
+                nextStep = "先在隔离副本中核对测试台 FB、调用和实际输出，编译后仅在明确授权的独立 PLCSIM 实例验证。先复位 StartTest，再保持 TRUE 至 Done，使用独立观测核对结果，勿将期望值当作实测。"
             });
         }
 
@@ -1046,6 +1279,10 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("custom_template 模式需要提供非空 rows 数组。");
             string separator = GetString(args, "separator", "\n\n");
 
+            if (template.Length > 512 * 1024 || rowsEl.GetArrayLength() > 512 || separator.Length > 32)
+                throw new ArgumentException("template 最多 512 Ki 字符，rows 最多 512 行，separator 最多 32 字符。");
+            const int maxChars = 2 * 1024 * 1024;
+            long estimated = (long)(rowsEl.GetArrayLength() - 1) * separator.Length;
             var expanded = new List<string>();
             int idx = 0;
             foreach (var row in rowsEl.EnumerateArray())
@@ -1059,15 +1296,23 @@ namespace SiemensMCPServer.Extensions
                 };
                 foreach (var prop in row.EnumerateObject())
                 {
+                    if (dict.ContainsKey(prop.Name))
+                        throw new ArgumentException($"rows[{idx}] 包含重复或保留字段 {prop.Name}，index 和 index1 由工具生成。");
                     dict[prop.Name] = prop.Value.ValueKind == JsonValueKind.String
                         ? (prop.Value.GetString() ?? "")
                         : prop.Value.GetRawText();
                 }
+                estimated += template.Length;
                 string rendered = PlaceholderPattern.Replace(template, m =>
                 {
                     string key = m.Groups[1].Value;
-                    return dict.TryGetValue(key, out string? val) ? val : m.Value;
+                    if (!dict.TryGetValue(key, out string? value))
+                        throw new ArgumentException($"rows[{idx}] 缺少占位符字段 {key}。");
+                    estimated += value.Length - m.Length;
+                    if (estimated > maxChars) throw new ArgumentException("模板展开超过 2 Mi 字符，请分批提交 rows。");
+                    return value;
                 });
+                if (estimated > maxChars) throw new ArgumentException("模板展开超过 2 Mi 字符，请分批提交 rows。");
                 expanded.Add(rendered);
                 idx++;
             }
@@ -1086,9 +1331,13 @@ namespace SiemensMCPServer.Extensions
         private static Dictionary<string, string> ReadValueMap(JsonElement obj, string propName)
         {
             var map = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (!obj.TryGetProperty(propName, out var el) || el.ValueKind != JsonValueKind.Object) return map;
+            if (!obj.TryGetProperty(propName, out var el)) return map;
+            if (el.ValueKind != JsonValueKind.Object) throw new ArgumentException(propName + " 必须是对象。");
             foreach (var p in el.EnumerateObject())
             {
+                if (map.ContainsKey(p.Name) || string.IsNullOrWhiteSpace(p.Name) ||
+                    p.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Array or JsonValueKind.Object)
+                    throw new ArgumentException("Invalid or duplicate scalar " + propName + "." + p.Name);
                 if (p.Value.ValueKind == JsonValueKind.True) map[p.Name] = "TRUE";
                 else if (p.Value.ValueKind == JsonValueKind.False) map[p.Name] = "FALSE";
                 else if (p.Value.ValueKind == JsonValueKind.String) map[p.Name] = p.Value.GetString() ?? "";
@@ -1115,36 +1364,42 @@ namespace SiemensMCPServer.Extensions
 
         private static string FormatReal(double value)
         {
-            string s = value.ToString("0.0###", CultureInfo.InvariantCulture);
-            return s.IndexOf('.') >= 0 ? s : (s + ".0");
+            string s = ((float)value).ToString("G9", CultureInfo.InvariantCulture);
+            if (s.IndexOf('.') >= 0) return "REAL#" + s;
+            int exponent = s.IndexOf('E');
+            return "REAL#" + (exponent < 0 ? s + ".0" : s.Insert(exponent, ".0"));
         }
 
         private static string GetString(JsonElement obj, string prop, string fallback)
         {
-            if (obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String)
-                return el.GetString() ?? fallback;
-            return fallback;
+            if (!obj.TryGetProperty(prop, out var el)) return fallback;
+            if (el.ValueKind != JsonValueKind.String) throw new ArgumentException(prop + " 必须是字符串。");
+            return el.GetString()!;
         }
 
         private static int GetInt(JsonElement obj, string prop, int fallback)
         {
-            if (obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int v))
-                return v;
-            return fallback;
+            if (!obj.TryGetProperty(prop, out var el)) return fallback;
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetInt32(out int v))
+                throw new ArgumentException(prop + " 必须是整数。");
+            return v;
         }
 
         private static double GetDouble(JsonElement obj, string prop, double fallback)
         {
-            if (obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double v))
-                return v;
-            return fallback;
+            if (!obj.TryGetProperty(prop, out var el)) return fallback;
+            if (el.ValueKind != JsonValueKind.Number || !el.TryGetDouble(out double v) ||
+                double.IsNaN(v) || Math.Abs(v) > float.MaxValue || (v != 0 && (float)v == 0))
+                throw new ArgumentException(prop + " 必须是 REAL 范围内的有限数值。");
+            return v;
         }
 
         private static bool GetBool(JsonElement obj, string prop, bool fallback)
         {
-            if (obj.TryGetProperty(prop, out var el) && (el.ValueKind == JsonValueKind.True || el.ValueKind == JsonValueKind.False))
-                return el.GetBoolean();
-            return fallback;
+            if (!obj.TryGetProperty(prop, out var el)) return fallback;
+            if (el.ValueKind != JsonValueKind.True && el.ValueKind != JsonValueKind.False)
+                throw new ArgumentException(prop + " 必须是布尔值 true 或 false，请勿添加引号。");
+            return el.GetBoolean();
         }
     }
 }

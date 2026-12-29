@@ -13,6 +13,8 @@ Connect Codex, Cursor or Claude to **TIA Portal V16** to work with S7-1200 and S
 
 **[Download v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)** · [Quick start](#quick-start) · [Engineering tasks](#engineering-tasks) · [Agent guide](#agent-guide) · [CPU coverage](#cpu-coverage) · [Cumulative changes](#cumulative-changes)
 
+> **Building from source or testing a local package?** Read the [migration notes](docs/v16/ux-fixes.md#english-migration-notes). The download above is the published v1.3.0. New builds qualify device array names by group. Use `namingMode="legacy"` when reviewing existing arrays. Check the start edge, stop and reset behavior before replacing a generated state machine.
+
 ## Quick start
 
 Use Windows x64 with .NET Framework 4.8. Choose a mode based on the materials and software available.
@@ -64,6 +66,10 @@ List the tools available in the current session. Preserve the selected mode and 
 1. Call `siemens_offline_catalog` and confirm `targetVersion` is `V16`. Choose an operation from the catalog and read its `inputSchema` with `siemens_offline_describe`.
 2. Read authorized files on the client and pass their contents to `siemens_offline_analyze`. Set `operation` to the operation name and serialize the argument object once into the `input` string. The offline server does not open project paths.
 3. Each request allows 4 MiB of input and 1 MiB of output. Split large projects with `xref_session_v16` and keep the same server session. Fetch all pages without changing the original input.
+
+**Resuming work in local builds**
+
+Check `v16Adaptation` and the operation schema. Pin `expectedSelectionSha256` or `expectedRevision` where supported and follow the returned next offset. For large tables, use `xmlChunkIndex` and verify the reassembled XML. Device arrays support `outputPart` and `watchPageIndex`. Check `pendingUploads` and `interruptedUploads` before relying on the index.
 
 **Runnable example.** Pass the following arguments to `siemens_offline_analyze` to generate a Boolean input for a 1211C V4.4.
 

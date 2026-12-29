@@ -98,9 +98,13 @@ if ($groupState -eq 'absent') {
     $issues.Add(@{ code = 'OPENNESS_GROUP_MISSING'; message = '当前登录令牌缺少 Siemens TIA Openness 组；由管理员配置后重新登录。' })
 }
 $portalExe = Join-Path $InstallRoot 'Bin\Siemens.Automation.Portal.exe'
+$portalFound = Test-Path -LiteralPath $portalExe -PathType Leaf
+if ($installed -and !$portalFound) {
+    $issues.Add(@{ code = 'PORTAL_EXE_MISSING'; message = '未找到 Bin\Siemens.Automation.Portal.exe，请核对 V16 安装目录。' })
+}
 $report = [ordered]@{
     targetVersion = 'V16'; installRoot = $InstallRoot; installedDirectoryFound = $installed
-    portalExecutableFound = (Test-Path -LiteralPath $portalExe -PathType Leaf)
+    portalExecutableFound = $portalFound
     publicApiDirectory = $apiRoot; assemblies = $assemblies; opennessGroup = $groupState
     readyForBuild = ($installed -and @($assemblies | Where-Object { -not $_.validV16Assembly }).Count -eq 0)
     nativeCompileVerified = $false; winCcLicense = 'not-checked'; nativeAcceptance = 'not-run'
@@ -113,26 +117,8 @@ else {
     Write-Output ('原生构建所需 API：' + $(if ($report.readyForBuild) { '已找到' } else { '未齐备' }))
     Write-Output ('Openness 组：' + $groupState)
     foreach ($issue in $issues) { Write-Output ('[' + $issue.code + '] ' + $issue.message) }
-    Write-Output '本检查不代表已编译工程；WinCC 许可和真实导入须在博途中验收。'
-    if ($report.readyForBuild -and $env:SIEMENS_MCP_DISABLE_STAR_PROMPT -ne '1') {
-        $markerDir = Join-Path $env:LOCALAPPDATA 'TIA-V16-MCP'
-        $marker = Join-Path $markerDir '.star-prompted'
-        if (-not (Test-Path -LiteralPath $marker)) {
-            try {
-                New-Item -ItemType Directory -Force -Path $markerDir | Out-Null
-                $fs = [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-                $fs.Dispose()
-                Write-Output ''
-                if ([Globalization.CultureInfo]::CurrentUICulture.Name.StartsWith('zh', [StringComparison]::OrdinalIgnoreCase)) {
-                    Write-Output '✅ TIA Portal V16 MCP 环境自检通过！'
-                    Write-Output '如果这个开源项目对你有所帮助，欢迎给原作者点一颗 ⭐ Star，你的支持是我持续更新的动力！'
-                    Write-Output '👉 前往 GitHub 支持作者: https://github.com/Links2008/tia-v16-mcp'
-                } else {
-                    Write-Output '✅ TIA Portal V16 MCP environment check passed!'
-                    Write-Output 'If this open-source project helps you, please consider giving it a ⭐ Star on GitHub — your support keeps updates coming!'
-                    Write-Output '👉 Support the author on GitHub: https://github.com/Links2008/tia-v16-mcp'
-                }
-            } catch { }
-        }
+    Write-Output '本检查只核对基础条件。工程编译、WinCC 许可和实际导入须在博途中验收。'
+    if ($report.readyForBuild -and $report.portalExecutableFound -and $groupState -eq 'present') {
+        Write-Output '原生模式基础条件齐备。首次连接时仍可能需要在博途中确认应用访问。'
     }
 }

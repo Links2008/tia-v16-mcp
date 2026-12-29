@@ -34,6 +34,7 @@
     <Compile Include="../Mcp/NativeLifecycleDiagnostics.cs" Link="NativeLifecycleDiagnostics.cs" />
     <Compile Include="../Mcp/ExtensionPlanStore.cs" Link="ExtensionPlanStore.cs" />
     <Compile Include="../Extensions/ExtensionContract.cs" Link="ExtensionContract.cs" />
+    <Compile Include="../Extensions/ExtensionArguments.cs" Link="ExtensionArguments.cs" />
     <Compile Include="../Extensions/FeatureOperations.cs" Link="FeatureOperations.cs" />
     <Compile Include="../Extensions/ComfortPackage.cs" Link="ComfortPackage.cs" />
     <Compile Include="../Extensions/ComfortV16*.cs" Link="%(Filename)%(Extension)" />

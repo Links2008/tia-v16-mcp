@@ -17,6 +17,91 @@ class V16ProtocolTests(protocol.OfflineProtocolTests):
     def invoke(self, operation, payload):
         return self.success(self.analyze(json.dumps(payload, ensure_ascii=False), operation))
 
+    def test_xml_transport_reassembles_full_unicode_tables(self):
+        def collect(operation, data):
+            index, pieces = 0, []
+            request = dict(data)
+            while True:
+                result = self.invoke(operation, dict(request, xmlChunkIndex=index))
+                self.assertNotIn("xml", result)
+                chunk = result["xmlChunk"]
+                part = chunk["text"].encode("utf8")
+                self.assertEqual(index, chunk["index"])
+                self.assertEqual(hashlib.sha256(part).hexdigest(), chunk["chunkSha256"])
+                self.assertEqual(result["sha256"], request.setdefault("expectedXmlSha256", result["sha256"]))
+                pieces.append(part)
+                if chunk["nextIndex"] is None:
+                    break
+                index = chunk["nextIndex"]
+                self.assertEqual(len(pieces), index)
+                self.assertLess(index, 32)
+            self.assertEqual(len(pieces), chunk["count"])
+            self.assertGreater(len(pieces), 1)
+            xml = b"".join(pieces)
+            self.assertEqual(len(xml), chunk["totalUtf8Bytes"])
+            self.assertEqual(request["expectedXmlSha256"], hashlib.sha256(xml).hexdigest())
+            return ET.fromstring(xml)
+
+        data = dict(tableName="Signals", tags=[
+            dict(name=f"Point{i}", address=f"%MW{2*i}", dataType="Int", comment="测试🚈\r\n&<>" * 12)
+            for i in range(1024)])
+        self.error(self.analyze(json.dumps(data), "build_tag_table_v16"), "xmlChunkIndex")
+        tags = list(collect("build_tag_table_v16", data).iter("SW.Tags.PlcTag"))
+        self.assertEqual(1024, len(tags))
+        self.assertEqual("Point1023", tags[-1].findtext("AttributeList/Name"))
+        watch = dict(tableName="W", entries=[dict(name=f'"Point{i}"', comment="中文" * 100) for i in range(512)])
+        self.assertEqual(512, len(list(collect("build_watch_table_v16", watch).iter(
+            "SW.WatchAndForceTables.PlcWatchTableEntry"))))
+
+    def test_256_devices_have_complete_sources_tags_and_watches(self):
+        op = "expand_plc_template_v16"
+        data = dict(pattern="device_array", groupName="LineA", devices=[
+            dict(name=f"D{i}", diRun=f"M{i}.0", diFault=f"M{i}.1", doCmd=f"M{i}.2") for i in range(256)])
+        self.error(self.analyze(json.dumps(data), op), "outputPart")
+        sources = self.invoke(op, dict(data, outputPart="sources"))
+        self.assertEqual(768, sources["tagCount"])
+        self.assertIn("D255", sources["sources"][-1]["code"])
+        names = []
+        for index in range(2):
+            watch = self.invoke(op, dict(data, outputPart="watchEntries", watchPageIndex=index))
+            self.assertEqual(512, len(watch["watchEntries"]))
+            self.assertEqual(index == 0, watch["watchPage"]["hasMore"])
+            rebuilt = self.invoke("build_watch_table_v16",
+                                  dict(tableName=watch["watchTableName"], entries=watch["watchEntries"], xmlChunkIndex=0))
+            direct = self.invoke(op, dict(data, outputPart="watchTableXml", watchPageIndex=index, xmlChunkIndex=0))
+            self.assertEqual(direct["sha256"], rebuilt["sha256"])
+            names.extend(x["name"] for x in watch["watchEntries"] if x["kind"] == "tag")
+        self.assertEqual(768, len(set(names)))
+        self.assertIn('"DB_LineA_Data".D255.CmdOut', names)
+
+    def test_document_pages_pin_the_snapshot(self):
+        op = "generate_plc_docs_v16"
+        table = self.invoke("build_tag_table_v16",
+                            dict(tableName="Main", csv="\n".join(f"Item{i:03d},M{i}.0" for i in range(37))))
+        request = dict(resources=[dict(deviceId="CPU", path="T.xml", xml=table["xml"])],
+                       projectName="Line & <test>", includeHtml=True, maxTableRows=10)
+        found = []
+        while True:
+            result = self.invoke(op, request)
+            self.assertEqual(37, result["summary"]["ioTagCount"])
+            self.assertEqual(result["selectionSha256"], request.setdefault("expectedSelectionSha256", result["selectionSha256"]))
+            html = result["html"]
+            self.assertNotIn("<test>", html)
+            self.assertNotIn("<pre>", html)
+            self.assertIn("<thead>", html)
+            self.assertIn('aria-labelledby="tags"', html)
+            self.assertIn('href="#start"', html)
+            self.assertIn('id="start"', html)
+            self.assertNotIn("<script", html.lower())
+            found.extend(t for t in html.split("<td>") if t.startswith("Item"))
+            if not result["page"]["hasMore"]:
+                break
+            request["offset"] = result["page"]["nextOffset"]
+            self.assertLess(request["offset"], 37)
+        self.assertEqual([f"Item{i:03d}" for i in range(37)], sorted(v.split("<")[0] for v in found))
+        request["resources"][0]["path"] = "Other.xml"
+        self.error(self.analyze(json.dumps(request), op), "expectedSelectionSha256")
+
     def test_live_evidence_replay_is_separate_from_cpu_or_safety_acceptance(self):
         folder = Path(__file__).resolve().parents[1] / "docs/v16"
         report = json.loads((folder / "validation-1.3.0.json").read_text("utf-8"))

@@ -137,6 +137,70 @@ public sealed class LadV16FieldReviewTests
         Assert.Throws<ArgumentException>(() => Replay("timeMs,command,motor\n1,2,0"));
     }
 
+    [Fact] public void LargeTraceUsesBoundedPagesWithoutLosingTransitionsOrAcceptingStaleMappings()
+    {
+        string xml = LadV16Tests.Sample();
+        var target = new { components = new[] { "Motor" } };
+        var columns = Enumerable.Range(0, 32).ToDictionary(i => "列" + i + new string('量', 180),
+            i => new { components = new[] { i == 0 ? "Start" : "Extra" + i } });
+        string csv = "timeMs," + string.Join(",", columns.Keys) + "\n" +
+            string.Join("\n", Enumerable.Range(0, 80).Select(i => i + "," + string.Join(",", Enumerable.Repeat(i % 2, columns.Count))));
+        JsonElement Page(int offset, string data, string? hash = null)
+        {
+            var input = new System.Collections.Generic.Dictionary<string, object> {
+                ["xml"] = xml, ["target"] = target, ["expectedSha256"] = TextListDocument.Hash(xml), ["deviceId"] = "P",
+                ["columns"] = columns, ["csv"] = data, ["offset"] = offset, ["maxItems"] = 100 };
+            if (hash != null) input.Add("expectedSelectionSha256", hash);
+            return Run("replay_lad_trace_v16", input);
+        }
+        var page = Page(0, csv);
+        Assert.True(page.GetProperty("payloadLimited").GetBoolean());
+        string hash = page.GetProperty("selectionSha256").GetString()!;
+        int count = 0;
+        while (true)
+        {
+            Assert.True(Encoding.UTF8.GetByteCount(page.GetRawText()) < 900 * 1024);
+            foreach (var frame in page.GetProperty("frames").EnumerateArray())
+            {
+                Assert.Equal(count, frame.GetProperty("timeMs").GetInt32());
+                Assert.Equal(count == 0 ? 0 : columns.Count, frame.GetProperty("changed").GetArrayLength());
+                count++;
+            }
+            if (page.GetProperty("nextOffset").ValueKind == JsonValueKind.Null) break;
+            Assert.Equal(count, page.GetProperty("nextOffset").GetInt32());
+            page = Page(count, csv, hash);
+        }
+        Assert.Equal(80, count);
+        Assert.Throws<ArgumentException>(() => Page(1, csv + "\n80,0", hash));
+        Assert.Contains("row", Assert.Throws<ArgumentException>(() => Page(0, csv + "\n80,0")).Message);
+        columns[columns.Keys.First()] = new { components = new[] { "Another" } };
+        Assert.Contains("expectedSelectionSha256", Assert.Throws<ArgumentException>(() => Page(1, csv, hash)).Message);
+    }
+
+    [Fact] public void CaseReviewMatchesPortNamesButRequiresExactValuesAndAccountsForLaterPages()
+    {
+        var cases = Enumerable.Range(1, 3).Select(i => new { name = "C" + i, expect = new { Ready = true, Speed = i } }).ToArray();
+        var plan = Run("expand_plc_template_v16", new { pattern = "sil_testbench", targetBlockName = "FB_Demo", cases });
+        var expectedPlanSha256 = plan.GetProperty("planSha256").GetString()!.ToUpperInvariant();
+        object[] observations = { new { index = 3, actual = new { SPEED = "3" } }, new { index = 1, actual = new { ready = true, speed = 1 } } };
+        var first = Run("verify_plcsim_cases_v16", new { cases, observations, expectedPlanSha256, maxItems = 1 });
+        Assert.True(first.GetProperty("results")[0].GetProperty("passed").GetBoolean());
+        Assert.False(first.GetProperty("passed").GetBoolean());
+        Assert.Equal(1, first.GetProperty("failed").GetInt32());
+        Assert.Equal(3, first.GetProperty("missing").GetInt32());
+        Assert.Equal("[2,3]", first.GetProperty("missingCases").GetRawText());
+        Assert.Equal("[3]", first.GetProperty("failedCases").GetRawText());
+        Assert.Equal(1, first.GetProperty("page").GetProperty("nextOffset").GetInt32());
+        string expectedSelectionSha256 = first.GetProperty("selectionSha256").GetString()!;
+        var last = Run("verify_plcsim_cases_v16", new { cases, observations, expectedPlanSha256, expectedSelectionSha256, offset = 1 });
+        Assert.Equal(2, last.GetProperty("results").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, last.GetProperty("page").GetProperty("nextOffset").ValueKind);
+        Assert.Throws<ArgumentException>(() => Run("verify_plcsim_cases_v16", new { cases, observations = Array.Empty<object>(), expectedPlanSha256, expectedSelectionSha256, offset = 1 }));
+        var clash = new System.Collections.Generic.Dictionary<string, bool> { ["Ready"] = true, ["READY"] = false };
+        Assert.Throws<ArgumentException>(() => Run("verify_plcsim_cases_v16", new { cases, observations = new[] { new { index = 1, actual = clash } }, expectedPlanSha256 }));
+        Assert.Throws<ArgumentException>(() => Run("expand_plc_template_v16", new { pattern = "sil_testbench", targetBlockName = "FB_Demo", cases = new[] { new { expect = clash } } }));
+    }
+
     [Fact] public void V16WatchTableUsesNativeMultilingualCommentRows()
     {
         var monitor = Run("expand_plc_template_v16", new { pattern = "permissive_monitor", blockName = "FB_ConditionReport", conditions = new[] { "Ready", "Available" } });

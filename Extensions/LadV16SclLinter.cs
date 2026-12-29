@@ -221,6 +221,7 @@ namespace SiemensMCPServer.Extensions
 
             object[] recommendedOrder = Array.Empty<object>();
             string[][] dependencyCycles = Array.Empty<string[]>();
+            string[] dependencyErrors = Array.Empty<string>();
             if (input.CheckDependencyOrder && entries.Count > 0)
             {
                 var batch = entries.Select((e, idx) => new PlcSourceVelocity.SourceBatchEntry
@@ -230,7 +231,15 @@ namespace SiemensMCPServer.Extensions
                     Language = e.Language,
                     Code = e.Code
                 }).ToList();
-                var ordered = PlcSourceVelocity.OrderSourcesByDependency(batch, out var cycles);
+                List<PlcSourceVelocity.OrderedBatchItem> ordered;
+                var cycles = new List<string[]>();
+                try { ordered = PlcSourceVelocity.OrderSourcesByDependency(batch, out cycles); }
+                catch (PlcSourceVelocity.DuplicateDeclaration error)
+                {
+                    totalErrors++;
+                    dependencyErrors = new[] { error.Message };
+                    ordered = new List<PlcSourceVelocity.OrderedBatchItem>();
+                }
                 recommendedOrder = ordered.Select((o, pos) => (object)new
                 {
                     order = pos + 1,
@@ -253,6 +262,7 @@ namespace SiemensMCPServer.Extensions
                 files = fileReports.ToArray(),
                 recommendedImportOrder = recommendedOrder,
                 dependencyCycles,
+                dependencyErrors,
                 nativeCompileVerified = false,
                 validationScope = "纯内存离线词法与块/控制流结构预检（毫秒级拦截高频笔误）；最终类型与指令校验仍以博途 V16 原生编译为准。"
             });

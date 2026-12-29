@@ -30,11 +30,11 @@ public sealed class ExtensionConcurrencyTests
         int next;
         public string Bundled => Path.Combine(Root, "bundled");
         public Fixture() { Bundle("0.13.0"); }
-        public void Bundle(string version)
+        public void Bundle(string version, string module = "comfort")
         {
-            string directory = Path.Combine(Bundled, "comfort"); Directory.CreateDirectory(directory);
+            string directory = Path.Combine(Bundled, module); Directory.CreateDirectory(directory);
             File.WriteAllText(Path.Combine(directory, "SiemensMCPServer.ExtensionWorker.exe"), version);
-            var manifest = new ExtensionManifest { Format = "tia-extension-v1", Protocol = 1, Module = "comfort", Version = version, EntryPoint = "SiemensMCPServer.ExtensionWorker.exe",
+            var manifest = new ExtensionManifest { Format = "tia-extension-v1", Protocol = 1, Module = module, Version = version, EntryPoint = "SiemensMCPServer.ExtensionWorker.exe",
                 Files = TransferFiles.Inventory(directory).Where(f => f.Path != "extension.json").ToArray() };
             File.WriteAllText(Path.Combine(directory, "extension.json"), JsonSerializer.Serialize(manifest, JsonDefaults.Options));
         }
@@ -42,6 +42,37 @@ public sealed class ExtensionConcurrencyTests
             var worker = new Worker(bundle, Interlocked.Increment(ref next)); Workers.Add(worker); return Configure?.Invoke(worker) ?? worker;
         }, localParallelism: 2);
         public void Dispose() => Directory.Delete(Root, true);
+    }
+    [Fact] public void AllSessionConsumersShareThePrimaryWorkerButStatelessCallsRemainParallel()
+    {
+        using var fixture = new Fixture();
+        fixture.Bundle("0.13.0", "plc");
+        fixture.Configure = worker => { worker.Work = () => ExtensionWire.Json(worker.ProcessId); return worker; };
+        using var manager = fixture.Manager();
+        int Run(string operation, object args) => ExtensionWire.Json(manager.ExecuteLocal("plc", operation, args)).GetProperty("data").GetInt32();
+        int primary = Run("xref_session_v16", new { action = "create" });
+        Assert.NotEqual(primary, Run("cpu_catalog_v16", new { }));
+        foreach (var op in new[] { "io_table_audit_v16", "production_safety_audit_v16", "build_hmi_from_plc_v16",
+                                    "generate_plc_docs_v16", "plan_symbol_refactor_v16" })
+        {
+            Assert.Equal(primary, Run(op, ExtensionWire.Json(new { sessionId = "shared" })));
+            Assert.Equal(primary, Run(op, new { arguments = new { sessionId = "shared" } }));
+            Assert.NotEqual(primary, Run(op, new { sessionId = "  " }));
+            Assert.NotEqual(primary, Run(op, new { resources = Array.Empty<object>() }));
+        }
+    }
+    [Fact] public void CatalogIsIsolatedFromChangesToReturnedDescriptors()
+    {
+        var first = FeatureOperations.Describe("plc");
+        string name = first[0].Name;
+        first[0].Name = "changed";
+        first[0].InputSchema = default;
+        first[1] = first[0];
+        var next = FeatureOperations.Describe("plc");
+        Assert.Equal(name, next[0].Name);
+        Assert.Equal(JsonValueKind.Object, next[0].InputSchema.ValueKind);
+        Assert.NotEqual(name, next[1].Name);
+        Assert.Throws<ArgumentException>(() => FeatureOperations.Execute("plc", "changed", ExtensionWire.Json(new { })));
     }
     [Fact] public async Task LocalRequestsOverlapWithoutUsingThePrimaryWorkerAndReloadDrainsTheirGeneration()
     {

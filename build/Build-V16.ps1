@@ -2,12 +2,15 @@
     [ValidateSet('Combined', 'Native')][string]$Mode = 'Combined',
     [string]$Destination = '', [string]$Dotnet = 'dotnet',
     [string]$Python = 'python', [string]$InstallRoot = '',
-    [string]$PluginVersion = '1.3.0', [string]$PluginZip = ''
+    [string]$PluginVersion = '1.3.1-local.1', [string]$PluginZip = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($PluginVersion.Length -gt 64 -or $PluginVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+    throw 'Invalid PluginVersion. Use a version such as 1.3.1 or 1.3.1-local.1.'
+}
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $Destination) { $Destination = Join-Path $repoRoot 'artifacts\v16-combined' }
-$Destination = [IO.Path]::GetFullPath($Destination)
+$Destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
 $diagnosis = & (Join-Path $PSScriptRoot 'Test-V16Environment.ps1') -InstallRoot $InstallRoot -Json | ConvertFrom-Json
 if (-not $diagnosis.readyForBuild) { throw '合并构建需要真实 V16 Openness 程序集。请先运行 Test-V16Environment.ps1。' }
 if (Test-Path -LiteralPath $Destination) { throw '目标目录已经存在，请指定新的 Destination，避免混入旧产物。' }
@@ -17,7 +20,7 @@ $env:DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $serverRoot = Join-Path $Destination 'server'
 $flags = @('-c','Release','-r','win-x64','-p:RestoreLockedMode=true','-p:LangVersion=12.0','-p:DebugType=none','-p:DebugSymbols=false','-p:CopyOutputSymbolsToPublishDirectory=false')
-& $dotnetCommand publish (Join-Path $repoRoot 'Mcp\SiemensMCPServer.Mcp.csproj') @flags -p:StageFeatureExtensions=false -p:TiaPortalVersion=V16 -p:TiaPortalInstallVersion=V16 ('-p:TiaPublicApiDir=' + $diagnosis.publicApiDirectory) -o $serverRoot
+& $dotnetCommand publish (Join-Path $repoRoot 'Mcp\SiemensMCPServer.Mcp.csproj') @flags -p:StageFeatureExtensions=false -p:TiaPortalVersion=V16 -p:TiaPortalInstallVersion=V16 ('-p:TiaPublicApiDir=' + $diagnosis.publicApiDirectory) ('-p:V16PluginVersion=' + $PluginVersion) -o $serverRoot
 if ($LASTEXITCODE -ne 0) { throw 'V16 MCP 构建失败。' }
 $workerRoot = Join-Path $repoRoot ('artifacts\v16-worker-' + [Guid]::NewGuid().ToString('N'))
 try {
@@ -46,12 +49,31 @@ Copy-Item -LiteralPath "$scripts\fixtures\v16\Logic_LAD.xml","$scripts\fixtures\
 Copy-Item -LiteralPath "$scripts\verify_v16_plcsim.py","$scripts\v16_simulation_fixture.ps1" -Destination $extras.FullName
 Copy-Item -LiteralPath "$scripts\fixtures\v16\simulation" -Destination $fixtures.FullName -Recurse
 $isCombined = ($Mode -eq 'Combined')
-$info = [ordered]@{ product = '博途 V16 MCP'; adaptationVersion = $PluginVersion; mode = $Mode; defaultProfile = $(if ($isCombined) { 'Offline' } else { 'Native' }); profiles = $(if ($isCombined) { @('Offline','Native') } else { @('Native') }); targetVersion = 'V16'; upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'; nativeAcceptance = 'not-run'; builtUtc = [DateTime]::UtcNow.ToString('o') }
+$info = [ordered]@{
+    product = '博途 V16 MCP'
+    adaptationVersion = $PluginVersion
+    mode = $Mode
+    defaultProfile = $(if ($isCombined) { 'Offline' } else { 'Native' })
+    profiles = @(if ($isCombined) { 'Offline' }; 'Native')
+    targetVersion = 'V16'
+    upstreamCommit = '63817dd4c621e1a2bfa0f6ed69427295d746a1ec'
+    nativeAcceptance = 'not-run'
+    builtUtc = [DateTime]::UtcNow.ToString('o')
+}
+# A source archive need not contain Git metadata. Keep the upstream engine distinct from this build.
+if ((Test-Path -LiteralPath (Join-Path $repoRoot '.git')) -and (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) {
+    $revision = & git -C $repoRoot rev-parse --verify HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $revision -match '^[0-9a-f]{40,64}$') {
+        $info.sourceCommit = $revision
+        $pending = @(& git -C $repoRoot status --porcelain 2>$null)
+        if ($LASTEXITCODE -eq 0) { $info.sourceModified = $pending.Count -ne 0 }
+    }
+}
 [IO.File]::WriteAllText((Join-Path $Destination 'v16-build.json'), ($info | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
 & (Join-Path $env:windir 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:library /optimize+ ("/out:" + (Join-Path $Destination 'V16PluginHost.dll')) (Join-Path $repoRoot 'plugin-v16\V16PluginHost.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Windows PowerShell plugin adapter.' }
 $pluginArgs = @($Destination, $PluginVersion)
-if ($PluginZip) { $pluginArgs += @('--zip', [IO.Path]::GetFullPath($PluginZip)) }
+if ($PluginZip) { $pluginArgs += @('--zip', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PluginZip)) }
 & $pythonCommand (Join-Path $repoRoot 'scripts\package_v16_plugin.py') @pluginArgs
 if ($LASTEXITCODE -ne 0) { throw 'V16 插件打包失败。' }
 Write-Output ('插件构建完成：' + $Destination)

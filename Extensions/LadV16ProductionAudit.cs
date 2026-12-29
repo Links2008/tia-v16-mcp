@@ -18,7 +18,7 @@ namespace SiemensMCPServer.Extensions
         private const long MaxBatchTotalChars = 64L * 1024 * 1024;
 
         internal static readonly Regex AbsoluteOutputOrMemory = new Regex(
-            @"(?<![A-Za-z0-9_])%[QM](?:X[0-9]+\.[0-7]|[BWD][0-9]+|[0-9]+(?:\.[0-7])?)(?::P)?(?![A-Za-z0-9_])",
+            @"(?<![A-Za-z0-9_])%[QMA](?:X[0-9]+\.[0-7]|[BWDL][0-9]+|[0-9]+(?:\.[0-7])?)(?::P)?(?![A-Za-z0-9_])",
             RegexOptions.Compiled | RegexOptions.IgnoreCase,
             TimeSpan.FromMilliseconds(200));
 
@@ -34,6 +34,9 @@ namespace SiemensMCPServer.Extensions
             public LadV16CrossReferences.Resource[] Resources { get; set; } = Array.Empty<LadV16CrossReferences.Resource>();
             public LadV16CrossReferences.Mapping[] Mappings { get; set; } = Array.Empty<LadV16CrossReferences.Mapping>();
             public string ProjectName { get; set; } = "TIA-V16-Project";
+            public string ExpectedSelectionSha256 { get; set; } = "";
+            public int Offset { get; set; }
+            public int MaxItems { get; set; } = 64;
             public bool IncludeHtmlReport { get; set; }
             public string ReportCulture { get; set; } = "zh-CN";
             public bool IncludeRuntimeRules { get; set; } = true;
@@ -41,6 +44,8 @@ namespace SiemensMCPServer.Extensions
 
         internal sealed class PlainSclAnalysis
         {
+            public bool HasProgramBody { get; set; }
+            public string CoverageIssue { get; set; } = "no_scl_content";
             public List<LadV16CrossReferences.XrefRow> WriteRows { get; } = new List<LadV16CrossReferences.XrefRow>();
             public HashSet<string> ReferencedGlobalSymbols { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public List<string> AbsoluteAddresses { get; } = new List<string>();
@@ -56,6 +61,9 @@ namespace SiemensMCPServer.Extensions
                 additionalProperties = false,
                 properties = new
                 {
+                    expectedSelectionSha256 = LadV16AuditPage.HashSchema,
+                    offset = new { type = "integer", minimum = 0, description = "保持输入不变，按 page.nextOffset 分页查看阻断、警告及覆盖缺口。总数与判定始终基于全部输入。" },
+                    maxItems = new { type = "integer", minimum = 1, maximum = 64, @default = 64 },
                     sessionId = new { type = "string", maxLength = 64, description = "可选：引用已建立的 xref_session_v16 会话 ID，零重复解析地对整仓千块级工程执行一次性全量安全与运行期审计（可与 resources 二选一或合并）。" },
                     resources = new
                     {
@@ -209,7 +217,9 @@ namespace SiemensMCPServer.Extensions
                 if (c == '%')
                 {
                     int start = i++;
-                    while (i < n && (char.IsLetterOrDigit(code[i]) || code[i] == '.' || code[i] == ':')) i++;
+                    while (i < n && (char.IsLetterOrDigit(code[i]) || code[i] == '.')) i++;
+                    // The colon in "%M0.1:=TRUE" belongs to the assignment. Only :P is a peripheral suffix.
+                    if (i + 1 < n && code[i] == ':' && (code[i + 1] == 'P' || code[i + 1] == 'p')) i += 2;
                     if (i > start + 1) tokens.Add(code.Substring(start, i - start));
                     continue;
                 }
@@ -225,65 +235,40 @@ namespace SiemensMCPServer.Extensions
             return tokens;
         }
 
+        // Validated device IDs cannot contain a newline. Identically named blocks on different PLCs
+        // may have different interfaces and instance DB bindings.
+        private static string SignatureKey(string deviceId, string name) => deviceId + "\n" + name;
+
         private static Dictionary<string, HashSet<string>> CollectBlockInOutSignatures(
-            LadV16CrossReferences.Resource[] resources,
+            List<LadV16CrossReferences.Resource> sources,
+            List<LadV16CrossReferences.ParsedResource> parsed,
             out Dictionary<string, string> instanceDbToFb)
         {
             var map = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             instanceDbToFb = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-            void AddInOut(string blockName, string paramName)
+            void AddInOut(string deviceId, string block, string parameter)
             {
-                if (string.IsNullOrWhiteSpace(blockName) || string.IsNullOrWhiteSpace(paramName)) return;
-                if (!map.TryGetValue(blockName, out var set))
-                {
-                    set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    map[blockName] = set;
-                }
-                set.Add(paramName);
+                if (string.IsNullOrWhiteSpace(block) || string.IsNullOrWhiteSpace(parameter)) return;
+                string key = SignatureKey(deviceId, block);
+                if (!map.TryGetValue(key, out var set))
+                    map[key] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                set.Add(parameter);
             }
 
-            foreach (var r in resources)
+            foreach (var block in parsed)
             {
-                if (r == null || string.IsNullOrEmpty(r.Xml)) continue;
-                string trimmed = r.Xml.TrimStart();
-                if (trimmed.StartsWith("<", StringComparison.Ordinal))
-                {
-                    if (r.Xml.IndexOf("InOut", StringComparison.Ordinal) < 0 &&
-                        r.Xml.IndexOf("InstanceOfName", StringComparison.Ordinal) < 0)
-                        continue;
-                    try
-                    {
-                        var doc = TransferFiles.Xml(r.Xml);
-                        var root = doc.Root;
-                        if (root == null) continue;
-                        foreach (var el in root.Elements())
-                        {
-                            var attrs = el.Element("AttributeList");
-                            string? bName = attrs?.Element("Name")?.Value;
-                            if (string.IsNullOrWhiteSpace(bName)) continue;
-                            if (el.Name.LocalName == "SW.Blocks.InstanceDB")
-                            {
-                                string? ofName = attrs?.Element("InstanceOfName")?.Value;
-                                if (!string.IsNullOrWhiteSpace(ofName)) instanceDbToFb[bName!] = ofName!;
-                                continue;
-                            }
-                            var iface = attrs?.Element("Interface");
-                            if (iface == null) continue;
-                            foreach (var sec in iface.Descendants().Where(x => x.Name.LocalName == "Section"
-                                && string.Equals((string?)x.Attribute("Name"), "InOut", StringComparison.OrdinalIgnoreCase)))
-                            {
-                                foreach (var mem in sec.Elements().Where(x => x.Name.LocalName == "Member"))
-                                {
-                                    string? pName = (string?)mem.Attribute("Name");
-                                    if (!string.IsNullOrWhiteSpace(pName)) AddInOut(bName!, pName!);
-                                }
-                            }
-                        }
-                    }
-                    catch { }
-                }
-                else if (r.Xml.IndexOf("VAR_IN_OUT", StringComparison.OrdinalIgnoreCase) >= 0)
+                if (string.IsNullOrEmpty(block.BlockName)) continue;
+                if (block.Kind == "InstanceDB" && !string.IsNullOrEmpty(block.InstanceOfName))
+                    instanceDbToFb[SignatureKey(block.DeviceId, block.BlockName)] = SignatureKey(block.DeviceId, block.InstanceOfName);
+                foreach (var member in block.InterfaceMembers)
+                    if (string.Equals(member.Section, "InOut", StringComparison.OrdinalIgnoreCase))
+                        AddInOut(block.DeviceId, block.BlockName, member.Name);
+            }
+
+            foreach (var r in sources)
+            {
+                if (r.Xml.IndexOf("VAR_IN_OUT", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     string stripped = SafetyGuard.StripSourceCommentsAndStrings(r.Xml);
                     var toks = TokenizeScl(stripped);
@@ -304,7 +289,7 @@ namespace SiemensMCPServer.Extensions
                         {
                             string pName = toks[idx - 1].Trim('"');
                             if (pName.Length > 0 && IsIdentifier(pName) && !SclKeywords.Contains(pName))
-                                AddInOut(curBlock, pName);
+                                AddInOut(r.DeviceId, curBlock, pName);
                         }
                     }
                 }
@@ -315,12 +300,15 @@ namespace SiemensMCPServer.Extensions
         public static JsonElement Run(JsonElement args)
         {
             var input = ExtensionWire.Parse<Input>(args);
+            if (input.Offset < 0 || input.MaxItems < 1 || input.MaxItems > 64)
+                throw new ArgumentException("offset 必须为非负整数，maxItems 范围为 1..64。");
+            var sessionGaps = Array.Empty<string>();
             var sessionParsed = new List<LadV16CrossReferences.ParsedResource>();
             var sessionMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             bool hasSession = !string.IsNullOrWhiteSpace(input.SessionId);
             if (hasSession)
             {
-                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out sessionParsed, out sessionMappings))
+                if (!LadV16CrossReferenceSession.TrySnapshotSession(input.SessionId, out sessionParsed, out sessionMappings, out sessionGaps))
                     throw new ArgumentException("找不到指定的 xref_session_v16 会话或会话已过期: " + input.SessionId);
             }
 
@@ -329,23 +317,9 @@ namespace SiemensMCPServer.Extensions
                 throw new ArgumentException("单次直接传入的 resources 不能超过 256 份（更大工程请先通过 xref_session_v16 分批入库后传 sessionId）。");
             if (sessionParsed.Count == 0 && directResources.Length == 0)
                 throw new ArgumentException("production_safety_audit_v16 需要提供有效 sessionId 或 1..256 份 resources。");
-
-            var blockInOutParams = CollectBlockInOutSignatures(directResources, out var instanceDbToFb);
-            // 同时从会话中已解析的 XML 块收集 InOut 签名与 InstanceDB 归属
-            foreach (var sp in sessionParsed)
-            {
-                if (sp.Kind == "InstanceDB" && !string.IsNullOrEmpty(sp.BlockName) && !string.IsNullOrEmpty(sp.InstanceOfName))
-                    instanceDbToFb[sp.BlockName] = sp.InstanceOfName;
-                foreach (var mem in sp.InterfaceMembers)
-                {
-                    if (string.Equals(mem.Section, "InOut", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(sp.BlockName))
-                    {
-                        if (!blockInOutParams.TryGetValue(sp.BlockName, out var set))
-                            blockInOutParams[sp.BlockName] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        set.Add(mem.Name);
-                    }
-                }
-            }
+            sessionParsed = sessionParsed.OrderBy(r => r.DeviceId, StringComparer.Ordinal).ThenBy(r => r.Path, StringComparer.Ordinal).ToList();
+            directResources = directResources.OrderBy(r => r?.DeviceId, StringComparer.Ordinal)
+                .ThenBy(r => r?.Path, StringComparer.Ordinal).ThenBy(r => r?.Xml, StringComparer.Ordinal).ToArray();
 
             var blockers = new List<object>();
             var warnings = new List<object>();
@@ -425,7 +399,12 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
-            foreach (var sp in sessionParsed) ConsumeParsedXml(sp);
+            var resourceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var sp in sessionParsed)
+            {
+                resourceIds.Add(sp.DeviceId + "\n" + sp.Path);
+                ConsumeParsedXml(sp);
+            }
 
             long totalChars = 0;
             int nodeCounter = 0;
@@ -433,12 +412,14 @@ namespace SiemensMCPServer.Extensions
             {
                 if (r == null || !LadV16CrossReferences.Valid(r.DeviceId) || !LadV16CrossReferences.Valid(r.Path))
                     throw new ArgumentException("资源的 deviceId 和 path 必须为非空且合法字符串。");
+                if (!resourceIds.Add(r.DeviceId + "\n" + r.Path))
+                    throw new ArgumentException("重复的资源路径 " + r.DeviceId + "/" + r.Path + "。请更新会话中的资源或仅传入一次。");
                 if (r.Xml == null || r.Xml.Length > 4 * 1024 * 1024)
                     throw new ArgumentException("单个资源内容不能超过 4 MiB。");
                 if ((totalChars += r.Xml.Length) > MaxBatchTotalChars)
                     throw new ArgumentException("单次审查资源总大小不能超过 64 MiB。");
 
-                bool isXml = r.Xml.TrimStart().StartsWith("<", StringComparison.Ordinal);
+                bool isXml = r.Xml.TrimStart('\uFEFF').TrimStart().StartsWith("<", StringComparison.Ordinal);
                 if (isXml)
                 {
                     // 单次 DOM 解析同时完成交叉引用、安全标记、无标题网络和逻辑区绝对地址提取
@@ -460,23 +441,34 @@ namespace SiemensMCPServer.Extensions
                             message = $"资源 {r.Path} 包含 F-CPU 安全程序或 S7_Failsafe 标记；SafetyGuard 已强制锁定为只读，严禁通过 MCP 自动修改。"
                         });
                     }
+                }
+            }
 
-                    var scl = AnalyzePlainScl(r, blockInOutParams, instanceDbToFb);
-                    allPlcRows.AddRange(scl.WriteRows);
-                    foreach (string addr in scl.AbsoluteAddresses)
+            // Parse each XML only once, then resolve calls after all direct and session inputs are known.
+            var sourceGaps = new List<string>();
+            var stations = new HashSet<string>(allParsedXml.Where(p => !p.IsHmi).Select(p => p.DeviceId), StringComparer.OrdinalIgnoreCase);
+            var programDevices = new HashSet<string>(allParsedXml.Where(p => p.HasProgramBody).Select(p => p.DeviceId), StringComparer.OrdinalIgnoreCase);
+            var blockInOutParams = CollectBlockInOutSignatures(plainSclResources, allParsedXml, out var instanceDbToFb);
+            foreach (var r in plainSclResources)
+            {
+                var scl = AnalyzePlainScl(r, blockInOutParams, instanceDbToFb);
+                stations.Add(r.DeviceId);
+                if (scl.HasProgramBody && scl.CoverageIssue.Length == 0) programDevices.Add(r.DeviceId);
+                if (scl.CoverageIssue.Length > 0) sourceGaps.Add(r.DeviceId + "/" + r.Path + ":" + scl.CoverageIssue);
+                allPlcRows.AddRange(scl.WriteRows);
+                foreach (string addr in scl.AbsoluteAddresses)
+                {
+                    var hit = new
                     {
-                        var hit = new
-                        {
-                            code = "direct_absolute_address",
-                            severity = "warning",
-                            deviceId = r.DeviceId,
-                            path = r.Path,
-                            address = addr,
-                            message = $"资源 {r.Path} 逻辑代码直接使用了未符号化的绝对地址 {addr}，生产交付建议改为 PLC 变量表符号引用。"
-                        };
-                        absoluteAddressHits.Add(hit);
-                        warnings.Add(hit);
-                    }
+                        code = "direct_absolute_address",
+                        severity = "warning",
+                        deviceId = r.DeviceId,
+                        path = r.Path,
+                        address = addr,
+                        message = $"资源 {r.Path} 逻辑代码直接使用了未符号化的绝对地址 {addr}，生产交付建议改为 PLC 变量表符号引用。"
+                    };
+                    absoluteAddressHits.Add(hit);
+                    warnings.Add(hit);
                 }
             }
 
@@ -706,13 +698,8 @@ namespace SiemensMCPServer.Extensions
             }
 
             // 3. HMI 绑定一致性与断链检查（合并会话映射与显式 mappings）
-            var mapDict = new Dictionary<string, string>(sessionMappings, StringComparer.OrdinalIgnoreCase);
-            foreach (var m in input.Mappings ?? Array.Empty<LadV16CrossReferences.Mapping>())
-            {
-                if (LadV16CrossReferences.Valid(m.HmiId) && LadV16CrossReferences.Valid(m.Connection) && LadV16CrossReferences.Valid(m.PlcId))
-                    mapDict[m.HmiId + "\n" + m.Connection] = m.PlcId;
-            }
-            var gaps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var mapDict = LadV16CrossReferences.MergeMappings(input.Mappings, sessionMappings);
+            var gaps = new HashSet<string>(sessionGaps, StringComparer.OrdinalIgnoreCase);
             var hmiRows = LadV16CrossReferences.ResolveHmiBindings(hmiInputs, allDecls, mapDict, gaps);
             int brokenHmiCount = 0;
             foreach (var hmi in hmiRows.Where(r => r.Status == "unmapped" || r.Status == "unresolved" || r.Status == "ambiguous"))
@@ -727,7 +714,8 @@ namespace SiemensMCPServer.Extensions
                     control = hmi.Control,
                     tag = hmi.Tag,
                     controllerSymbol = hmi.ControllerSymbol,
-                    message = $"HMI 画面 {hmi.Screen} 控件 {hmi.Control} 绑定变量 {hmi.Tag} 状态异常（{hmi.Status}），请核对 PLC 符号与连接映射。"
+                    message = hmi.Screen.Length == 0 ? $"HMI 变量表 {hmi.Path} 的 {hmi.Tag} 绑定状态异常（{hmi.Status}），请核对 PLC 符号与连接映射。"
+                        : $"HMI 画面 {hmi.Screen} 控件 {hmi.Control} 绑定变量 {hmi.Tag} 状态异常（{hmi.Status}），请核对 PLC 符号与连接映射。"
                 });
             }
 
@@ -737,24 +725,39 @@ namespace SiemensMCPServer.Extensions
                 : new LadV16RuntimeAuditRules.RuntimeSummary();
 
             int totalResourceCount = sessionParsed.Count + directResources.Length;
-            bool passed = blockers.Count == 0;
+            foreach (var parsed in allParsedXml) gaps.UnionWith(parsed.Limitations);
+            gaps.UnionWith(sourceGaps);
+            var uncheckedDevices = stations.Where(p => !programDevices.Contains(p)).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+            if (programDevices.Count == 0) gaps.Add("program:not_provided");
+            foreach (string device in uncheckedDevices) gaps.Add(device + ":program_not_provided");
+            if (gaps.Count > 0)
+                warnings.Add(new { code = "incomplete_evidence", severity = "warning",
+                    message = $"有 {gaps.Count} 项资源未覆盖或引用未解析。请核对 limitations，再判断检查范围。" });
+            bool passed = blockers.Count == 0 && gaps.Count == 0;
             string riskLevel = blockers.Count > 0 ? "high" : warnings.Count > 0 ? "medium" : "low";
-            string? htmlReport = input.IncludeHtmlReport
-                ? RenderHtmlReport(input.ProjectName, input.ReportCulture, totalResourceCount, riskLevel, blockers, warnings)
-                : null;
-
-            return ExtensionWire.Json(new
+            var limitations = gaps.OrderBy(g => g, StringComparer.Ordinal).ToArray();
+            string selectionSha256 = LadV16AuditPage.Pin(args, new {
+                input.ProjectName, input.IncludeRuntimeRules, input.ReportCulture
+            }, sessionParsed, directResources, mapDict, limitations);
+            int largest = Math.Max(Math.Max(blockers.Count, warnings.Count), Math.Max(limitations.Length, uncheckedDevices.Length));
+            return LadV16AuditPage.Render(input.Offset, input.MaxItems, largest, (take, page) => ExtensionWire.Json(new
             {
                 ok = true,
+                page, selectionSha256,
                 projectName = input.ProjectName,
                 sessionId = hasSession ? input.SessionId : null,
                 passed,
+                verdict = blockers.Count > 0 ? "differences" : gaps.Count > 0 ? "incomplete" : "no_blocker_in_supplied_evidence",
+                coverage = new { program = programDevices.Count == 0 ? "not_provided" : uncheckedDevices.Length != 0 ? "partial" : "supplied",
+                    uncheckedDeviceCount = uncheckedDevices.Length, uncheckedDevices = uncheckedDevices.Skip(input.Offset).Take(take).ToArray() },
+                limitationCount = gaps.Count,
+                limitations = limitations.Skip(input.Offset).Take(take).ToArray(),
                 riskLevel,
                 resourceCount = totalResourceCount,
                 blockerCount = blockers.Count,
                 warningCount = warnings.Count,
-                blockersTruncated = blockers.Count > 64,
-                warningsTruncated = warnings.Count > 64,
+                blockersTruncated = blockers.Count > take || input.Offset > 0 && blockers.Count > 0,
+                warningsTruncated = warnings.Count > take || input.Offset > 0 && warnings.Count > 0,
                 checks = new
                 {
                     multiWriterConflicts = multiWriterCount,
@@ -786,13 +789,15 @@ namespace SiemensMCPServer.Extensions
                         unreachableBlocks = runtimeSummary.UnreachableBlocks
                     }
                 },
-                blockers = blockers.Take(64).ToArray(),
-                warnings = warnings.Take(64).ToArray(),
-                htmlReport,
+                blockers = blockers.Skip(input.Offset).Take(take).ToArray(),
+                warnings = warnings.Skip(input.Offset).Take(take).ToArray(),
+                htmlReport = input.IncludeHtmlReport
+                    ? RenderHtmlReport(input.ProjectName, input.ReportCulture, totalResourceCount, riskLevel, blockers, warnings, limitations, input.Offset, take)
+                    : null,
                 readOnly = true,
                 nativeCompileVerified = false,
                 note = "静态安全门禁仅核对导出 XML/SCL 的冲突、安全边界、HMI 绑定与交付规范，不能替代博途编译与现场安全验收。"
-            });
+            }));
         }
 
         private static readonly HashSet<string> SclKeywords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -823,6 +828,14 @@ namespace SiemensMCPServer.Extensions
 
             string stripped = SafetyGuard.StripSourceCommentsAndStrings(r.Xml);
             var tokens = TokenizeScl(stripped).ToArray();
+            bool inDataDefinition = false, sawDataDefinition = false, bodyStatement = false;
+            bool insideRoutine = false, missingBody = false;
+            bool statementCandidate = false;
+            void EndBody(bool unterminated)
+            {
+                if (statementCandidate || (insideRoutine && (unterminated || !bodyStatement))) missingBody = true;
+                insideRoutine = bodyStatement = statementCandidate = false;
+            }
 
             string currentBlock = r.Path;
             bool inVarSection = false;
@@ -900,7 +913,7 @@ namespace SiemensMCPServer.Extensions
                 if (string.IsNullOrEmpty(target) || target.StartsWith("#", StringComparison.Ordinal)) return;
                 bool isAbsOutputOrMem = AbsoluteOutputOrMemory.IsMatch(target);
                 if (target.StartsWith("%", StringComparison.Ordinal) && !isAbsOutputOrMem) return;
-                string normalized = isAbsOutputOrMem ? target.ToUpperInvariant() : target;
+                string normalized = isAbsOutputOrMem ? LadV16Io.NormalizeAddress(target) : target;
                 string dedupKey = currentBlock + "\n" + normalized;
                 if (recordedWrites.Add(dedupKey))
                 {
@@ -922,8 +935,9 @@ namespace SiemensMCPServer.Extensions
             bool IsKnownInOutParam(string callee, string formalParam)
             {
                 if (string.IsNullOrEmpty(callee) || string.IsNullOrEmpty(formalParam) || blockInOutParams == null) return false;
-                if (blockInOutParams.TryGetValue(callee, out var set) && set.Contains(formalParam)) return true;
-                if (instanceDbToFb != null && instanceDbToFb.TryGetValue(callee, out string? fbName)
+                string key = SignatureKey(r.DeviceId, callee);
+                if (blockInOutParams.TryGetValue(key, out var set) && set.Contains(formalParam)) return true;
+                if (instanceDbToFb != null && instanceDbToFb.TryGetValue(key, out string? fbName)
                     && blockInOutParams.TryGetValue(fbName, out var fbSet) && fbSet.Contains(formalParam))
                     return true;
                 return false;
@@ -933,10 +947,30 @@ namespace SiemensMCPServer.Extensions
             {
                 string t = tokens[i];
 
+                // Initial values in data definitions are not program writes or an executable body.
+                if (!insideRoutine && (string.Equals(t, "DATA_BLOCK", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t, "TYPE", StringComparison.OrdinalIgnoreCase)))
+                {
+                    inDataDefinition = true;
+                    continue;
+                }
+                if (inDataDefinition)
+                {
+                    if (string.Equals(t, "END_DATA_BLOCK", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(t, "END_TYPE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        inDataDefinition = false;
+                        sawDataDefinition = true;
+                    }
+                    continue;
+                }
+
                 if (string.Equals(t, "FUNCTION", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(t, "FUNCTION_BLOCK", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(t, "ORGANIZATION_BLOCK", StringComparison.OrdinalIgnoreCase))
                 {
+                    EndBody(true);
+                    insideRoutine = true;
                     sawAnyBlockHeader = true;
                     inVarSection = false;
                     inCodeBody = false;
@@ -953,6 +987,7 @@ namespace SiemensMCPServer.Extensions
                     || string.Equals(t, "END_FUNCTION_BLOCK", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(t, "END_ORGANIZATION_BLOCK", StringComparison.OrdinalIgnoreCase))
                 {
+                    EndBody(false);
                     inVarSection = false;
                     inCodeBody = false;
                     parenDepth = 0;
@@ -982,6 +1017,13 @@ namespace SiemensMCPServer.Extensions
 
                 bool activeCode = inCodeBody || (!sawAnyBlockHeader && !inVarSection);
                 if (!activeCode || inVarSection) continue;
+                if (t == ";" && parenDepth == 0)
+                {
+                    if (statementCandidate) result.HasProgramBody = bodyStatement = true;
+                    statementCandidate = false;
+                    continue;
+                }
+                if (string.Equals(t, "RETURN", StringComparison.OrdinalIgnoreCase)) statementCandidate = true;
 
                 if (t == "(")
                 {
@@ -992,6 +1034,7 @@ namespace SiemensMCPServer.Extensions
                         if (prev.Length > 0 && !SclKeywords.Contains(prev) && prev != "(" && prev != "," && prev != ":=" && prev != "=>")
                             callee = prev;
                     }
+                    if (IsIdentifier(callee) && !SclKeywords.Contains(callee)) statementCandidate = true;
                     callStack.Push(callee);
                     parenDepth++;
                     continue;
@@ -1005,7 +1048,7 @@ namespace SiemensMCPServer.Extensions
 
                 if (t.StartsWith("%", StringComparison.Ordinal) && AbsoluteOutputOrMemory.IsMatch(t))
                 {
-                    result.AbsoluteAddresses.Add(t.ToUpperInvariant());
+                    result.AbsoluteAddresses.Add(LadV16Io.NormalizeAddress(t));
                     continue;
                 }
 
@@ -1014,6 +1057,7 @@ namespace SiemensMCPServer.Extensions
                     if (parenDepth == 0)
                     {
                         string lhs = CollectLhs(i);
+                        if (lhs.Length != 0) statementCandidate = true;
                         RecordWrite(lhs);
                     }
                     else if (i > 0 && callStack.Count > 0)
@@ -1055,6 +1099,10 @@ namespace SiemensMCPServer.Extensions
                 }
             }
 
+            EndBody(true);
+            if (tokens.Length != 0)
+                result.CoverageIssue = inDataDefinition || missingBody ? "incomplete_scl_body" :
+                    result.HasProgramBody || sawDataDefinition ? "" : "no_recognized_scl_logic";
             return result;
         }
 
@@ -1090,32 +1138,41 @@ namespace SiemensMCPServer.Extensions
             int resourceCount,
             string riskLevel,
             List<object> blockers,
-            List<object> warnings)
+            List<object> warnings, string[] limitations, int offset, int limit)
         {
+            int gapCount = limitations.Length;
             bool zh = string.IsNullOrWhiteSpace(culture) || culture.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
             var rows = new StringBuilder();
             void AppendRows(IEnumerable<object> items, int totalCount, string level, string css)
             {
-                foreach (var obj in items.Take(64))
+                foreach (var obj in items.Skip(offset).Take(limit))
                 {
                     var el = ExtensionWire.Json(obj);
                     string code = el.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "";
                     string msg = el.TryGetProperty("message", out var m) ? m.GetString() ?? "" : "";
+                    string location = string.Join(" / ", new[] { "deviceId", "plcId", "hmiId", "path" }
+                        .Where(k => el.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String)
+                        .Select(k => el.GetProperty(k).GetString()).Where(v => !string.IsNullOrEmpty(v)).Distinct());
                     rows.Append("<tr><td><span class=\"tag ").Append(css).Append("\">").Append(EscapeHtml(level))
                         .Append("</span></td><td><code>").Append(EscapeHtml(code))
-                        .Append("</code></td><td>").Append(EscapeHtml(msg)).Append("</td></tr>");
+                        .Append("</code></td><td>");
+                    if (location.Length != 0) rows.Append("<b>").Append(EscapeHtml(location)).Append("</b><br/>");
+                    rows.Append(EscapeHtml(msg)).Append("</td></tr>");
                 }
-                if (totalCount > 64)
+                if (totalCount > 0 && (totalCount > limit || offset > 0))
                 {
+                    int shown = Math.Min(limit, Math.Max(0, totalCount - offset));
                     string note = zh
-                        ? $"以上仅展示前 64 条{level}，完整共 {totalCount} 条（其余 {totalCount - 64} 条已截断）。"
-                        : $"Showing first 64 of {totalCount} {level} items ({totalCount - 64} truncated).";
+                        ? $"本页展示 {shown} 条{level}，共 {totalCount} 条。分页起点 offset={offset}，请核对所有分页。"
+                        : $"Showing {shown} of {totalCount} {level} items at offset {offset}. Review all pages.";
                     rows.Append("<tr><td><span class=\"tag ").Append(css).Append("\">").Append(EscapeHtml(level))
                         .Append("</span></td><td><code>truncated</code></td><td>").Append(EscapeHtml(note)).Append("</td></tr>");
                 }
             }
             AppendRows(blockers, blockers.Count, zh ? "阻断" : "Blocker", "err");
             AppendRows(warnings, warnings.Count, zh ? "警告" : "Warning", "warn");
+            AppendRows(limitations.Select(message => (object)new { code = "coverage_gap", message }),
+                gapCount, zh ? "未覆盖" : "Coverage gap", "warn");
             if (rows.Length == 0)
             {
                 rows.Append("<tr><td><span class=\"tag ok\">").Append(zh ? "通过" : "Pass")
@@ -1145,6 +1202,10 @@ namespace SiemensMCPServer.Extensions
                 + "<h1>" + title + "</h1>"
                 + "<div class=\"meta\"><strong>" + (zh ? "工程：" : "Project: ") + "</strong>" + safeProject
                 + " &nbsp;|&nbsp; <strong>UTC:</strong> " + generatedUtc + "</div>"
+                + (gapCount == 0 ? "" : "<p class=\"tag warn\">" + (zh ? $"资料不完整，存在 {gapCount} 项覆盖缺口。请核对 limitations。"
+                    : $"Incomplete evidence. Review {gapCount} limitations.") + "</p>")
+                + "<p>" + (zh ? "仅检查已提供的静态资料。结果不代表原生编译、运行测试或现场验收通过。"
+                    : "Static review of supplied evidence only. Compilation, runtime and site acceptance remain separate.") + "</p>"
                 + "<div class=\"kpi\">"
                 + "<div class=\"card\"><div class=\"l\">" + (zh ? "审查资源数" : "Resources") + "</div><div class=\"v\">" + resourceCount + "</div></div>"
                 + "<div class=\"card\"><div class=\"l\">" + (zh ? "风险等级" : "Risk Level") + "</div><div class=\"v\">" + EscapeHtml(riskLevel) + "</div></div>"

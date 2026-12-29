@@ -15,9 +15,11 @@ def write_json(path, value):
 
 def stage(root, version, archive=None):
     repo = Path(__file__).resolve().parents[1]
-    if not re.fullmatch(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", version):
+    if len(version) > 64 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?", version):
         raise ValueError("Expected a plugin version such as 1.0.1-local.1")
     info = json.loads((root / "v16-build.json").read_text("utf-8-sig"))
+    if info.get("adaptationVersion") != version:
+        raise ValueError("Rebuild the server with the same PluginVersion as the package")
     if info["targetVersion"] != "V16" or (root / "plugin.json").exists():
         raise ValueError("Expected a fresh Build-V16 directory")
     if archive and (archive.exists() or Path(str(archive) + ".sha256").exists() or
@@ -28,13 +30,20 @@ def stage(root, version, archive=None):
         raise ValueError("Expected only the bundled MCP host and extension worker")
     if any(x.name.lower().startswith("siemens.engineering") for x in root.rglob("*")):
         raise ValueError("Siemens assemblies cannot be packaged")
-    # The archive keeps the V16 manual one level below its root, unlike docs/v16 in Git.
-    for name in ("field-workflows.md", "validation-1.1.0.md", "validation-1.2.0.md", "validation-1.3.0.md"):
-        page = root / "v16" / name
-        if page.is_file():
-            markdown = page.read_text("utf-8").replace("](../../scripts/", "](../scripts/")
-            for readme in ("README.md", "README.en.md"):
-                markdown = markdown.replace("](../../" + readme + ")", "](https://github.com/Links2008/tia-v16-mcp/blob/main/" + readme + ")")
+    # Keep offline fixtures local. Source-only files are available in the repository.
+    def repo_link(match):
+        target = match[1]
+        relative = target.split("#", 1)[0]
+        if (root / relative).exists():
+            return "](../" + target + ")"
+        if not (repo / relative).is_file():
+            raise ValueError("Invalid repository link in a V16 manual: " + target)
+        return "](https://github.com/Links2008/tia-v16-mcp/blob/main/" + target + ")"
+
+    for page in (root / "v16").glob("*.md"):
+        original = page.read_text("utf-8")
+        markdown = re.sub(r"\]\(\.\./\.\./([^)]+)\)", repo_link, original)
+        if markdown != original:
             page.write_text(markdown, encoding="utf-8")
     template = repo / "plugin-v16"
     for file in ("README.md", "Install-Plugin.ps1", "Start-LocalV16.ps1", "skills/tia-v16/SKILL.md"):

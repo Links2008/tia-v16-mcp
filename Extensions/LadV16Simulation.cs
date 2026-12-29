@@ -16,6 +16,11 @@ namespace SiemensMCPServer.Extensions
                     m.Engineering == "passed" && m.Simulation == "passed" && m.SimulationProfile == "S7-1200")
                 : null;
 
+        private static string SimulationRoute(Model model, bool exact, Model? alternative) =>
+            model.Engineering == "failsafe" ? "f_read_only" :
+            !exact || model.Engineering != "passed" ? "unavailable" : alternative != null ? "logic_only" :
+            model.Simulation == "passed" ? "direct" : "unavailable";
+
         private static object Capabilities(Model model, bool exact)
         {
             bool f = model.Engineering == "failsafe";
@@ -81,7 +86,7 @@ namespace SiemensMCPServer.Extensions
             string requested = Text(args, "logicOnlyTarget", 128);
             var review = new Review(id, ordinaryAnalysis: fReview);
             if (!exact) review.Issues.Add("untested_firmware");
-            if (requested.Length > 0 && requested != alt?.Id(alt.Tested)) review.Issues.Add("wrong_logic_only_target");
+            if (requested.Length > 0 && !string.Equals(requested, alt?.Id(alt.Tested), StringComparison.OrdinalIgnoreCase)) review.Issues.Add("wrong_logic_only_target");
             string? block = null, language = null;
             object? structure = null;
             bool safety = SafetyText.IsMatch(code) || SafetyText.IsMatch(xml) || Mcp.SafetyGuard.IsSafetySource(code, out _);
@@ -130,8 +135,7 @@ namespace SiemensMCPServer.Extensions
             if (!fReview && alt != null && requested.Length == 0 && args.TryGetProperty("logicOnlyTarget", out _))
                 review.Issues.Add("wrong_logic_only_target");
             // A plan cannot turn an observation or a surrogate into verification of the source CPU.
-            string route = fReview ? "ordinary_read_only" : model.Engineering == "failsafe" ? "f_read_only" :
-                !exact || model.Engineering != "passed" ? "unavailable" : alt != null ? "logic_only" : "direct";
+            string route = fReview ? "ordinary_read_only" : SimulationRoute(model, exact, alt);
             var issues = review.Issues;
             var secondary = alt == null ? null : new Review(alt.Id(alt.Tested));
             if (secondary != null && !safety)
@@ -151,6 +155,7 @@ namespace SiemensMCPServer.Extensions
                 excludedFromEquivalence = new[] { "hardware", "timing", "io", "communications", "safety", "motion" },
                 candidateInspected = hasInput && !safety, markerBoundsKnown = exact && model.MarkerCapacity.HasValue,
                 issues = issues.Take(64).ToArray(), issueCount = issues.Count,
+                markerOverruns = review.MarkerOverruns, maxMarkerOverruns = 32,
                 readOnly = true, nativeCompileVerified = false, runtimeVerified = false, safetyProgramVerified = false,
                 scope = "Static review of supplied standard code and selected type/address constraints only. No permission to edit, transfer or download. Keep the original project and compare logic in a separate project."
             });
@@ -184,6 +189,10 @@ namespace SiemensMCPServer.Extensions
             if (Has("wrong_observed_cpu")) Add("wrong_observed_cpu", "核对原目标和观察目标的订货号及固件。");
             if (Has("missing_tag", "missing_sample", "监控表", "sim table")) Add("missing_sample", "核实已打开的 SIM 表、变量名称和地址。");
             if (Has("wrong_program", "编号不符")) Add("wrong_program", "样本编号不符，检查目标与旧监控值。");
+            if (Has("invalid_counter")) Add("invalid_counter", "BenchTick 应是 0 到 19999 的十进制扫描计数。核对显示格式和地址。");
+            if (Has("invalid_boolean")) Add("invalid_boolean", "请在 SIM 表读取 TRUE 或 FALSE。空值和其他格式不参与逻辑判定。");
+            if (Has("pass_bit_false")) Add("pass_bit_false", "BenchPass 为 FALSE。请核对程序编号和本次四组输出，不要把汇总位当作唯一依据。");
+            if (Has("outside_test_scope")) Add("outside_test_scope", "当前型号或固件超出已记录的回读范围。先用 plan_plcsim_v16 核对原机与观察目标。");
             if (Has("counter_stalled", "计数不变")) Add("counter_stalled", "检查 RUN 状态、采样间隔及监控刷新。");
             if (Has("logic_mismatch")) Add("logic_mismatch", "核对输入顺序、输出地址和实际逻辑。");
             if (Has("timeout", "超时")) Add("timeout", "核实实例状态。操作状态未知时先回读，避免重复执行。");

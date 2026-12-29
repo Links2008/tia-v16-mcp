@@ -45,9 +45,12 @@ namespace SiemensMCPServer.Mcp
         private readonly List<object> errors = new List<object>(), warnings = new List<object>(), others = new List<object>();
         private readonly List<object> errorDetails = new List<object>(), warningDetails = new List<object>();
         public int Count { get; private set; }
-        public void Add(string state, object row, bool hasDescription = true)
+        private bool missingStartScreen;
+        public void Add(string state, object row, bool hasDescription = true, string? description = null)
         {
             Count++;
+            if (state == "Error" && !missingStartScreen && !string.IsNullOrWhiteSpace(description))
+                missingStartScreen = IsMissingStartScreen(description!);
             var list = state == "Error" ? errors : state == "Warning" ? warnings : others;
             if (list.Count < 5000) list.Add(row);
             if (hasDescription && list != others)
@@ -56,6 +59,19 @@ namespace SiemensMCPServer.Mcp
                 if (details.Count < 20) details.Add(row);
             }
         }
+        // Basic and Mobile/Comfort report different messages for the same missing runtime setting.
+        private static bool IsMissingStartScreen(string description)
+        {
+            bool Contains(string value) => description.IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
+            return Contains("No start screen defined") || Contains("start screen has not been configured") ||
+                (Contains("起始画面") || Contains("启动画面") || Contains("开始画面")) &&
+                (Contains("未定义") || Contains("未组态") || Contains("未配置") || Contains("没有组态") || Contains("已删除"));
+        }
+        public object[] RecoveryActions() => !missingStartScreen ? Array.Empty<object>() : new object[] {
+            new { code = "hmi_start_screen_missing", requiresManualSelection = true,
+                action = "在 WinCC 的目标 HMI → 运行系统设置 → 起始画面中选择已有画面，再重新编译 HMI。导入画面不会自动指定起始画面。",
+                actionEn = "In the target HMI's WinCC Runtime settings, choose an existing Start screen and recompile the HMI. Importing a screen does not select it as the start screen." }
+        };
         public object[] Ordered() => errors.Concat(warnings).Concat(others).Take(5000).ToArray();
         public object[] Important() => errorDetails.Concat(warningDetails).Take(20).ToArray();
     }

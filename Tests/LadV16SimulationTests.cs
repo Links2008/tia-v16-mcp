@@ -131,6 +131,58 @@ public sealed class LadV16SimulationTests
     }
 
     [Theory]
+    [InlineData("BenchPass")]
+    [InlineData("BenchCode")]
+    [InlineData("BenchTick")]
+    [InlineData("Bench11")]
+    public void MissingValuesDoNotInventASecondFailure(string tag)
+    {
+        var second = Sample("0");
+        second.Remove(tag);
+        var review = Verify(New, New, second);
+        Assert.False(review.GetProperty("passed").GetBoolean());
+        Assert.Equal("missing_sample:2:" + tag, Assert.Single(review.GetProperty("issues").EnumerateArray()).GetString());
+        Assert.Equal(tag == "Bench11" ? 7 : 8, review.GetProperty("checks").GetInt32());
+    }
+
+    [Fact] public void AnUnusableOutputIsNotCountedAsAValidLogicCheck()
+    {
+        var second = Sample("0");
+        second["Bench11"] = new[] { "%M114.0", "FALSE" };
+        var review = Verify(New, New, second);
+        Assert.Equal("wrong_address:2:Bench11", Assert.Single(review.GetProperty("issues").EnumerateArray()).GetString());
+        Assert.Equal("000?", review.GetProperty("patterns")[1].GetString());
+        Assert.Equal(7, review.GetProperty("checks").GetInt32());
+        second["Bench11"] = new[] { "%M114.4", "?" };
+        Assert.Equal("invalid_boolean:2:Bench11", Assert.Single(Verify(New, New, second).GetProperty("issues").EnumerateArray()).GetString());
+        second["Bench11"][1] = "FALSE";
+        Assert.Equal("logic_mismatch:2", Assert.Single(Verify(New, New, second).GetProperty("issues").EnumerateArray()).GetString());
+    }
+
+    [Fact] public void PlanningAndReadbackAgreeForEveryListedFirmware()
+    {
+        int combinations = 0;
+        foreach (var row in Run("cpu_catalog_v16", new { }).GetProperty("items").EnumerateArray())
+        foreach (var version in row.GetProperty("firmwareOptions").EnumerateArray())
+        {
+            string typeIdentifier = "OrderNumber:" + row.GetProperty("orderNumber").GetString() + "/" + version.GetString();
+            var plan = Run(Plan, new { typeIdentifier });
+            string target = plan.GetProperty("logicOnlyTarget").GetString() ?? typeIdentifier;
+            var review = Verify(typeIdentifier, target, Sample("0"));
+            Assert.Equal(plan.GetProperty("route").GetString(), review.GetProperty("route").GetString());
+            Assert.DoesNotContain("wrong_observed_cpu", review.GetProperty("issues").ToString());
+            if (typeIdentifier != row.GetProperty("selectedTypeIdentifier").GetString() ||
+                plan.GetProperty("route").GetString() == "unavailable")
+                Assert.False(review.GetProperty("passed").GetBoolean());
+            combinations++;
+        }
+        Assert.Equal(343, combinations);
+    }
+
+    [Theory]
+    [InlineData(New, "readback", "invalid_counter:1", "invalid_counter")]
+    [InlineData(New, "readback", "pass_bit_false:2", "pass_bit_false")]
+    [InlineData(New, "readback", "invalid_boolean:1:Bench11", "invalid_boolean")]
     [InlineData(F, "compile", "Compiling a failsafe device by openness is not supported.", "openness_f_restriction")]
     [InlineData(Other, "download", "OverwriteTargetLanguages", "language_confirmation")]
     [InlineData(Other, "run", "CPU STOP", "not_running")]

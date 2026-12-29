@@ -100,7 +100,7 @@ namespace SiemensMCPServer.Mcp
         internal static string Hash(TransferFile[] files) => TextListDocument.Hash(JsonSerializer.Serialize(files, JsonDefaults.Options));
         internal static XDocument Xml(string text)
         {
-            using (var reader = XmlReader.Create(new StringReader(text), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64 * 1024 * 1024 })) return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+            using (var reader = XmlReader.Create(new StringReader(text.TrimStart('\uFEFF')), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 64 * 1024 * 1024 })) return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
         }
         internal static string XmlObjectName(string text)
         {
