@@ -1,11 +1,13 @@
 """Opt-in, one-client-at-a-time TLS 1.3 bridge for the V16 MCP stdio packages."""
 import argparse
+from contextlib import suppress
 import hmac
 import ipaddress
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
 import socket
 import ssl
 import subprocess
@@ -41,8 +43,40 @@ def endpoint(address):
     return str(ip)
 
 
-def init(directory, openssl):
+def resolve_openssl(requested=None):
+    found = shutil.which("openssl" if requested is None else requested)
+    if found:
+        return found
+    # Git for Windows ships OpenSSL outside the usual PATH. Never replace an explicit selection.
+    if requested is None and os.name == "nt":
+        for var in ("ProgramW6432", "ProgramFiles"):
+            root = os.environ.get(var)
+            if root and Path(root).is_absolute():
+                bundled = Path(root) / "Git/usr/bin/openssl.exe"
+                if bundled.is_file():
+                    return str(bundled)
+    raise FileNotFoundError("OpenSSL 3 not found. 请使用 --openssl 指定 openssl.exe 的完整路径后重试。")
+
+
+def init(directory, openssl=None):
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError("The bridge directory already exists. 请保留原有证书和令牌，选择新的 --directory。")
+    executable = resolve_openssl(openssl)
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
+    try:
+        _create_credentials(directory, executable)
+    except BaseException:
+        # Only remove our generated files inside the directory this call just created.
+        # Never recurse into other files or change a pre-existing directory.
+        for name in ("server.key", "server.crt", "token"):
+            with suppress(OSError):
+                (directory / name).unlink()
+        with suppress(OSError):
+            directory.rmdir()
+        raise
+
+
+def _create_credentials(directory, openssl):
     if os.name == "nt":
         system = Path(os.environ["SystemRoot"]) / "System32"
         import csv
@@ -361,7 +395,7 @@ def main():
     modes = parser.add_subparsers(dest="command", required=True)
     setup = modes.add_parser("init")
     setup.add_argument("--directory", type=Path, required=True)
-    setup.add_argument("--openssl", default="openssl")
+    setup.add_argument("--openssl", help="OpenSSL 3 executable. Defaults to PATH or Git for Windows.")
     server = modes.add_parser("serve")
     client = modes.add_parser("connect")
     for p in [server,client]:
@@ -378,8 +412,13 @@ def main():
     server.add_argument("--project-reads", action="store_true")
     client.add_argument("--host", type=endpoint, required=True)
     args = parser.parse_args()
-    if args.command=="init":
-        init(args.directory,args.openssl)
+    if args.command == "init":
+        try:
+            init(args.directory, args.openssl)
+        except (OSError, ValueError) as ex:
+            parser.error(str(ex))
+        except subprocess.SubprocessError:
+            parser.error("Bridge initialization failed. 请检查目录权限和 OpenSSL 3 路径，使用 --openssl 指定可执行文件。")
         return
     if not 1<=args.port<=65535 or not 10<=args.idle<=3600:
         parser.error("Use port 1..65535 and timeout 10..3600.")

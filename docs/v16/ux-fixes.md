@@ -51,6 +51,12 @@
 
 `hmi_compile` 返回 `hmi_start_screen_missing` 时，在目标 HMI 的 WinCC 运行系统设置中选择实际应启动的画面，再编译。工具不会代替工程师选择画面。保存、关闭、重新打开及回读需分别核对。只有编译记录时，仿真、实际面板运行和现场设备行为均未验证。
 
+## 多客户端与本地桥接
+
+- 多个客户端同时启动或退出时，资源登记会等待其他会话释放锁。出现 `native resource ledger is busy` 时，先查看现有会话和工程状态。保留资源记录与锁文件。不能因一次超时就重新发送工程写入。
+- 可用 `python scripts/test_v16_contention.py <解压目录> --records 430` 在有 V16 运行环境的 Windows 上复查双客户端。此测试只读取本地扩展，使用临时目录中的模拟记录。运行脚本取自源码包。
+- 使用可选的 TLS 桥接时，首次初始化需要 OpenSSL 3。默认依次检查 PATH 与 Git for Windows 的常规安装目录。非标准位置用 `--openssl` 明确指定。已存在的证书目录会保留。生成过程失败时会尝试清理刚创建的凭据文件，其他文件保持原样。
+
 ## English migration notes
 
 Check `v16Adaptation` to identify the installed build. Keep `namingMode="legacy"` for existing device arrays until you review references. New arrays default to group-qualified names. Check the rising-edge start, reset and timeout behavior of regenerated state machines. Preserve Excel row numbers across pages. Use the server's next offset and pin the selection hash whenever available. Inspect pending and interrupted uploads before relying on an index. Reassemble XML exactly and verify its UTF-8 SHA-256 before import. Compile and reopen an isolated project copy separately from any simulator or device tests.

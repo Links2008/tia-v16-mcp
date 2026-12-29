@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 import v16_bridge as bridge
 
@@ -113,6 +114,49 @@ def probe(cmd, native):
 
 
 class BridgeChecks(unittest.TestCase):
+    def test_missing_explicit_openssl_can_retry_without_a_partial_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "new key"
+            with self.assertRaisesRegex(FileNotFoundError, "--openssl"):
+                bridge.init(destination, str(Path(temp) / "missing-tool.exe"))
+            self.assertFalse(destination.exists())
+            with mock.patch.object(bridge, "_create_credentials") as create:
+                bridge.init(destination, sys.executable)
+                create.assert_called_once()
+            self.assertTrue(destination.is_dir())
+
+    def test_failed_generation_rolls_back_just_the_new_files(self):
+        def fail(folder, executable):
+            (folder / "server.key").write_bytes(b"partial")
+            (folder / "server.crt").touch()
+            raise subprocess.CalledProcessError(1, executable)
+
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "keys"
+            with mock.patch.object(bridge, "_create_credentials", side_effect=fail):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    bridge.init(destination, sys.executable)
+            self.assertFalse(destination.exists())
+            destination.mkdir()
+            (destination / "token").write_bytes(b"keep")
+            with self.assertRaisesRegex(FileExistsError, "--directory"):
+                bridge.init(destination, sys.executable)
+            self.assertEqual((destination / "token").read_bytes(), b"keep")
+
+    def test_failed_init_preserves_unrelated_files(self):
+        def fail(folder, executable):
+            (folder / "note").write_bytes(b"untouched")
+            (folder / "server.key").touch()
+            raise OSError("fixture")
+
+        with tempfile.TemporaryDirectory() as temp:
+            destination = Path(temp) / "keys"
+            with mock.patch.object(bridge, "_create_credentials", side_effect=fail):
+                with self.assertRaisesRegex(OSError, "fixture"):
+                    bridge.init(destination, sys.executable)
+            self.assertEqual((destination / "note").read_bytes(), b"untouched")
+            self.assertFalse((destination / "server.key").exists())
+
     def test_address_and_framing(self):
         for value in ["0.0.0.0","::","127.0.0.1:1","224.0.0.1","8.8.8.8","localhost"]:
             with self.assertRaises(ValueError):
@@ -201,6 +245,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("package",type=Path)
     parser.add_argument("--mode",choices=["native","offline"],required=True)
-    parser.add_argument("--openssl",default="openssl")
+    parser.add_argument("--openssl")
     OPTIONS=parser.parse_args()
     unittest.main(argv=[sys.argv[0]],verbosity=2)

@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -159,14 +161,43 @@ namespace SiemensMCPServer.Mcp
             var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             foreach (var sid in new[] { WindowsIdentity.GetCurrent().User!, new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null) })
                 security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, inheritance, PropagationFlags.None, AccessControlType.Allow));
-            new DirectoryInfo(path).SetAccessControl(security);
+            // Setting an unchanged inheritable ACL can walk every retained record on Windows.
+            // Check the actual access descriptor on each call and repair it if it has changed.
+            var info = new DirectoryInfo(path);
+            var existing = info.GetAccessControl(AccessControlSections.Access);
+            string expected = security.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            string actual = existing.GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            // Windows can append the AI (auto-inherited) status bit when it applies a protected
+            // descriptor. Require protection and identical ACEs in either representation.
+            if (!existing.AreAccessRulesProtected ||
+                (actual != expected && !(expected.StartsWith("D:P(", StringComparison.Ordinal) &&
+                                         actual == "D:PAI" + expected.Substring(3))))
+                info.SetAccessControl(security);
         }
         private static void Ordinary(string path)
         {
             for (string? currentPath = Path.GetFullPath(path); currentPath != null; currentPath = Path.GetDirectoryName(currentPath))
                 if ((File.Exists(currentPath) || Directory.Exists(currentPath)) && (File.GetAttributes(currentPath) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked resource paths are unsupported.");
         }
-        private T Locked<T>(Func<T> action)
+        internal static void AcquireLedger(FileStream stream, int timeoutMs)
+        {
+#if NET8_0_OR_GREATER
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Native byte-range resource locking requires Windows.");
+#endif
+            var elapsed = Stopwatch.StartNew();
+            while (true)
+            {
+                try { stream.Lock(0, 1); return; }
+                catch (IOException ex) when ((ex.HResult & 0xffff) == 33)
+                {
+                    if (elapsed.ElapsedMilliseconds >= timeoutMs)
+                        throw new IOException("The native resource ledger is busy. 其他会话仍在登记或释放资源。请等待其完成，检查当前会话状态后再继续。不要删除锁文件或结束 TIA 进程。", ex.HResult);
+                    System.Threading.Thread.Sleep(20);
+                }
+            }
+        }
+
+        private T Locked<T>(Func<T> action, bool starting = false)
         {
 #if NET8_0_OR_GREATER
             if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Native byte-range resource locking requires Windows.");
@@ -175,15 +206,11 @@ namespace SiemensMCPServer.Mcp
                 privateDirectory(Path.GetDirectoryName(directory)!); privateDirectory(directory);
                 string path = Path.Combine(directory, "ledger.lock"); Ordinary(path);
                 using (var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite)) {
-                    // A different process may briefly hold the ledger during worker shutdown.
-                    // Retry only acquisition (ERROR_LOCK_VIOLATION), never replay the operation.
-                    var elapsed = Stopwatch.StartNew();
-                    while (true)
-                    {
-                        try { stream.Lock(0, 1); break; }
-                        catch (IOException ex) when ((ex.HResult & 0xffff) == 33 && elapsed.ElapsedMilliseconds < 2000)
-                        { System.Threading.Thread.Sleep(20); }
-                    }
+                    // A cold scan may overlap another client launching or draining its workers.
+                    // Retry only byte-range acquisition. The operation below is never replayed.
+                    // First use of a large ledger can be substantially slower than a warm scan.
+                    // Keep release work within the normal 15-second shutdown window.
+                    AcquireLedger(stream, starting ? 20000 : 8000);
                     try
                     {
                         if (stream.Length == 0) { stream.WriteByte(48); stream.Flush(true); }
@@ -222,10 +249,13 @@ namespace SiemensMCPServer.Mcp
                 if (!Hex(attestation.ActorOwnerId, 32) || !Hex(attestation.PreviousRevision, 64) || string.IsNullOrWhiteSpace(attestation.Evidence) || attestation.Evidence.Length > 1024 || double.IsNaN(attestation.RecordedAt) || double.IsInfinity(attestation.RecordedAt)) throw new InvalidDataException("Invalid resource attestation.");
             }
         }
-        private ResourceRecord Read(string id)
+        private ResourceRecord Read(string id) => ReadRecord(id, FilePath(id));
+
+        private static ResourceRecord ReadRecord(string id, string path)
         {
-            string path = FilePath(id);
-            if (new FileInfo(path).Length > 32768) throw new InvalidDataException("Oversized resource record.");
+            var file = new FileInfo(path);
+            if ((file.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked resource paths are unsupported.");
+            if (file.Length > 32768) throw new InvalidDataException("Oversized resource record.");
             byte[] bytes = File.ReadAllBytes(path); if (bytes.Length > 32768) throw new InvalidDataException("Oversized resource record.");
             using (var document = JsonDocument.Parse(bytes)) {
                 Unique(document.RootElement);
@@ -253,9 +283,39 @@ namespace SiemensMCPServer.Mcp
         }
         private List<ResourceRecord> Records()
         {
+            // All entries are direct children of the same locked ledger. Check the parent chain
+            // around the scan and each file before reading it. Never trust cached state, dates or
+            // lengths to skip validation of an earlier claim.
+            Ordinary(directory);
             var paths = Directory.EnumerateFiles(directory, "*.json").Take(4097).ToArray();
             if (paths.Length > 4096) throw new InvalidDataException("Resource history capacity exceeded.");
-            return paths.Select(path => Read(Path.GetFileNameWithoutExtension(path))).ToList();
+            ResourceRecord ReadPath(string path)
+            {
+                string id = Path.GetFileNameWithoutExtension(path);
+                if (!Hex(id, 32) || !string.Equals(Path.GetFileName(path), id + ".json", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Invalid resource ID.");
+                return ReadRecord(id, path);
+            }
+            var records = new ResourceRecord[paths.Length];
+            if (paths.Length < 64)
+            {
+                for (int i = 0; i < paths.Length; i++) records[i] = ReadPath(paths[i]);
+            }
+            else
+            {
+                // Independent reads only. The caller still owns the cross-process lock and makes
+                // no decision until every record has passed validation. Preserve enumeration order.
+                var errors = new Exception?[paths.Length];
+                Parallel.For(0, paths.Length, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+                {
+                    try { records[i] = ReadPath(paths[i]); }
+                    catch (Exception ex) { errors[i] = ex; }
+                });
+                var error = errors.FirstOrDefault(e => e != null);
+                if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
+            }
+            Ordinary(directory);
+            return records.ToList();
         }
         private void Write(ResourceRecord record)
         {
@@ -279,7 +339,7 @@ namespace SiemensMCPServer.Mcp
                 if (all.Count >= 4096 || all.Count(r => r.AppId == "siemens-mcp-server" && !Terminal(r)) >= maximum) throw new InvalidOperationException("Resource capacity reached. Preserve/reconcile earlier claims before starting more software.");
                 var record = new ResourceRecord { ResourceId = Guid.NewGuid().ToString("N"), OwnerId = generation, Owner = owner, Label = label, Kind = attached ? "native-app" : "process", Ownership = attached ? "attached" : "private", CleanupMode = attached ? "report" : "terminate", CreatedAt = Now(), UpdatedAt = Now() };
                 Write(record); return record.ResourceId;
-            });
+            }, starting: true);
         }
         internal void Bind(string id, int pid)
             => BindIdentity(id, () => driver.Capture(pid));

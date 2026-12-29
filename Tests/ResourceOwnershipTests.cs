@@ -51,6 +51,105 @@ public sealed class ResourceOwnershipTests
         Assert.Single(Directory.GetFiles(temp.Resources, "*.json"));
     }
 
+    [Fact] public async System.Threading.Tasks.Task ColdLedgerCanWaitBeyondTheOldTwoSecondCutoffWithoutReplayingWork()
+    {
+        using var temp = new Scratch();
+        Directory.CreateDirectory(temp.Resources);
+        using var held = new FileStream(Path.Combine(temp.Resources, "ledger.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        held.Lock(0, 1);
+        var started = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new ResourceOwnership(temp.Root, new Driver());
+        var pending = System.Threading.Tasks.Task.Run(() => { started.SetResult(true); return store.Begin("slow handoff"); });
+        try
+        {
+            await started.Task;
+            await System.Threading.Tasks.Task.Delay(2250);
+            Assert.False(pending.IsCompleted);
+            Assert.Empty(Directory.GetFiles(temp.Resources, "*.json"));
+        }
+        finally { held.Unlock(0, 1); }
+        string id = await pending;
+        Assert.Equal(temp.FilePath(id), Assert.Single(Directory.GetFiles(temp.Resources, "*.json")));
+    }
+
+    [Fact] public void ContentionTimeoutNamesTheBusyLedgerAndDoesNotBreakTheOtherLock()
+    {
+        using var temp = new Scratch();
+        Directory.CreateDirectory(temp.Resources);
+        string path = Path.Combine(temp.Resources, "ledger.lock");
+        using var held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+        using var waiting = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        held.Lock(0, 1);
+        try
+        {
+            var error = Assert.Throws<IOException>(() => ResourceOwnership.AcquireLedger(waiting, 45));
+            Assert.Contains("ledger is busy", error.Message);
+            Assert.Equal(33, error.HResult & 0xffff);
+            Assert.Same(error, error.GetBaseException());
+            Assert.Throws<IOException>(() => waiting.Lock(0, 1));
+            Assert.Empty(Directory.GetFiles(temp.Resources, "*.json"));
+        }
+        finally { held.Unlock(0, 1); }
+        ResourceOwnership.AcquireLedger(waiting, 45);
+        waiting.Unlock(0, 1);
+    }
+
+    [Fact] public void EveryScanRevalidatesEvenSameSizeAndTimestampHistory()
+    {
+        using var temp = new Scratch();
+        var store = new ResourceOwnership(temp.Root, new Driver(), maximum: 1);
+        string first = store.Begin("first"); store.FailedLaunch(first, true);
+        string second = store.Begin("second"); store.FailedLaunch(second, true);
+        string path = temp.FilePath(first);
+        var time = File.GetLastWriteTimeUtc(path);
+        long length = new FileInfo(path).Length;
+        string oldText = File.ReadAllText(path);
+        string revised = oldText.Replace("\"state\":\"failed\"", "\"state\":\"active\"");
+        Assert.NotEqual(oldText, revised);
+        File.WriteAllText(path, revised);
+        File.SetLastWriteTimeUtc(path, time);
+        Assert.Equal(length, new FileInfo(path).Length);
+        Assert.Throws<InvalidOperationException>(() => store.Begin("blocked"));
+        Assert.Equal(revised, File.ReadAllText(path));
+        Assert.Equal(2, Directory.GetFiles(temp.Resources, "*.json").Length);
+    }
+
+    [Fact] public void ParallelHistoryScanBlocksOnOneUnreadableOrConflictingRecord()
+    {
+        using var temp = new Scratch();
+        Directory.CreateDirectory(temp.Resources);
+        var store = new ResourceOwnership(temp.Root, new Driver(), maximum: 1);
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
+        var fixture = new ResourceRecord
+        {
+            OwnerId = new string('f', 32), Label = "fixture", State = "failed",
+            Owner = new ResourceIdentity { HostId = new string('c', 64), Pid = 10002, Created = "200", Executable = @"C:\fixture\owner.exe" }
+        };
+        for (int i = 0; i < 97; i++)
+        {
+            fixture.ResourceId = i.ToString("x32");
+            File.WriteAllBytes(temp.FilePath(fixture.ResourceId), JsonSerializer.SerializeToUtf8Bytes(fixture, options));
+        }
+        var last = temp.FilePath(fixture.ResourceId);
+        var original = File.ReadAllBytes(last);
+        using (var locked = new FileStream(last, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.ThrowsAny<IOException>(() => store.Begin("blocked by read error"));
+        }
+        Assert.Equal(original, File.ReadAllBytes(last));
+        File.WriteAllText(last, "{}");
+        Assert.Throws<InvalidDataException>(() => store.Begin("invalid record"));
+        Assert.Equal("{}", File.ReadAllText(last));
+        fixture.State = "active";
+        File.WriteAllBytes(last, JsonSerializer.SerializeToUtf8Bytes(fixture, options));
+        Assert.Throws<InvalidOperationException>(() => store.Begin("active claim"));
+        Assert.Equal(97, Directory.GetFiles(temp.Resources, "*.json").Length);
+        File.WriteAllBytes(last, original);
+        string id = store.Begin("valid history");
+        Assert.Equal("launching", temp.Read(id).GetProperty("state").GetString());
+        Assert.Equal(98, Directory.GetFiles(temp.Resources, "*.json").Length);
+    }
+
     [Fact] public void ReservationPrecedesWorkAndCleanupIntentPrecedesConfirmedExit()
     {
         using var temp = new Scratch(); var driver = new Driver(); driver.Add();
