@@ -2,6 +2,7 @@
 param(
     [ValidateSet('Offline','Native')][string]$Mode = 'Offline',
     [switch]$AllowWrites,
+    [switch]$NoStarPrompt,
     [ValidateSet('Keep','Direct','PowerShell')][string]$NativeHost = 'Keep',
     [string]$TiaInstallRoot = '',
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'TIA-V16-MCP\CodexPlugins')
@@ -10,6 +11,24 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if ($AllowWrites -and $Mode -ne 'Native') { throw '离线模式不能开启工程写入。' }
 $codex = (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+function Show-FirstInstallStarPrompt {
+    if ($NoStarPrompt -or $env:SIEMENS_MCP_DISABLE_STAR_PROMPT -eq '1' -or !$env:LOCALAPPDATA) { return }
+    try {
+        $folder = Join-Path $env:LOCALAPPDATA 'TIA-V16-MCP'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $marker = Join-Path $folder '.star-prompted'
+        [IO.File]::Open($marker, 'CreateNew', 'Write', 'None').Dispose()
+    } catch { return } # Already shown or unable to record the hint. Installation is complete.
+    $language = @($env:SIEMENS_MCP_LANG, $env:LANG, [Globalization.CultureInfo]::CurrentUICulture.Name) |
+        Where-Object { $_ -and $_ -notmatch '^(C|POSIX)([.@]|$)' } | Select-Object -First 1
+    $link = 'https://github.com/Links2008/tia-v16-mcp'
+    if ($language -like 'zh*') {
+        Write-Host "如果它帮你查清了一个信号，欢迎在 GitHub 右上角点一下 Star  ★  $link" -ForegroundColor Cyan
+    } else {
+        Write-Host "If this helped you trace a signal, consider giving the project a Star on GitHub.  ★  $link" -ForegroundColor Cyan
+    }
+}
+
 function Invoke-TiaCodexJson([string[]]$CliArgs) {
     $result = & $codex @CliArgs
     if ($LASTEXITCODE -ne 0) { throw ('Codex 命令失败 ' + ($CliArgs -join ' ')) }
@@ -186,3 +205,4 @@ try {
     throw
 }
 Write-Output "已安装 $pluginId ($profile)，新会话生效。"
+Show-FirstInstallStarPrompt

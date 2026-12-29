@@ -42,7 +42,7 @@ try {
     if ($env:V16_LOCK) {
         $lock = [IO.File]::Open($env:V16_LOCK, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     }
-    & $env:V16_SCRIPT -Client $Client -Mode $Mode -InstallDir $env:V16_TARGET -AllowWrites:$AllowWrites -NoStarPrompt
+    & $env:V16_SCRIPT -Client $Client -Mode $Mode -InstallDir $env:V16_TARGET -AllowWrites:$AllowWrites -NoStarPrompt:($env:V16_SHOW_HINT -ne "1")
 } finally { if ($lock) { $lock.Dispose() } }
 """
 
@@ -88,6 +88,27 @@ class InstallerTests(unittest.TestCase):
         message = result.stdout.decode("utf-8-sig", "replace")
         self.assertEqual(result.returncode == 0, success, message)
         return message
+
+    def test_success_hint_is_optional_localized_and_shown_only_once(self):
+        marker = self.user / "Local/TIA-V16-MCP/.star-prompted"
+        self.env.update(V16_SHOW_HINT="1", SIEMENS_MCP_LANG="en", SIEMENS_MCP_DISABLE_STAR_PROMPT="1")
+        self.assertNotIn("Star", self.install("none"))
+        self.assertFalse(marker.exists())
+        self.env.pop("SIEMENS_MCP_DISABLE_STAR_PROMPT")
+        self.assertNotIn("Star", self.install("none", writes=True, success=False))
+        self.assertFalse(marker.exists())
+        message = self.install("none")
+        self.assertIn("Star on GitHub", message)
+        self.assertEqual(message.count("https://github.com/Links2008/tia-v16-mcp"), 1)
+        self.assertTrue(marker.is_file())
+        self.assertNotIn("Star", self.install("none"))
+        self.assertEqual(tomllib.loads(message[message.index("[mcp_servers.tia-v16]"):])["mcp_servers"]["tia-v16"]["args"], [])
+
+    def test_both_standalone_scripts_share_the_same_first_install_hint(self):
+        def helper(script):
+            text = (REPO / script).read_text(encoding="utf-8-sig")
+            return text.split("function Show-FirstInstallStarPrompt {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(helper("install.ps1"), helper("plugin-v16/Install-Plugin.ps1"))
 
     def test_offline_write_flag_fails_before_query_for_every_client(self):
         for client in ["codex", "none", "cursor", "codex-plugin"]:

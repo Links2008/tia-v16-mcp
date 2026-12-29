@@ -11,9 +11,11 @@
 
 让 Codex、Cursor、Claude 等 MCP 客户端读懂 **TIA Portal V16** 的 S7-1200、S7-1500 程序和 WinCC 画面。可以从一张 Excel 点表查到 PLC 写入网络和 HMI 绑定，也可以在工程副本中预览改动，交给博途编译，再从 PLCSIM 读回结果。
 
-**[下载 v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)** · [快速开始](#快速开始) · [工程任务](#工程任务) · [AI 调用指南](#ai-调用指南) · [型号与实测](#型号与实测) · [累计更新](#累计更新)
+**[下载 v1.3.1](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.1)** · [快速开始](#快速开始) · [工程任务](#工程任务) · [AI 调用指南](#ai-调用指南) · [型号与实测](#型号与实测) · [累计更新](#累计更新)
 
-> **从源码构建或使用本地测试包时**，先看[升级与恢复说明](docs/v16/ux-fixes.md)。上方链接指向已发布的 v1.3.0。新构建的设备数组按组命名，旧工程可传 `namingMode="legacy"`。已有顺控调用请复核启动上升沿和停止、复位逻辑。
+**v1.3.1** 修复了原生模式下刚建好的索引找不到的问题。点表核对能追溯到 Excel 原行，多站同名变量可按 PLC 区分。中断上传会标出缺片，大表和基线差异可以分批取全。[查看实测结果](docs/v16/validation-1.3.1.md)
+
+> **升级已有工程**　设备数组默认按组命名。要保留旧名称，先传 `namingMode="legacy"`。顺控模板改为上升沿启动，替换前请复核停止、复位、暂停和超时行为。[升级与恢复说明](docs/v16/ux-fixes.md)
 
 ## 快速开始
 
@@ -30,13 +32,15 @@
 使用支持 `codex plugin` 的 Codex CLI。在 PowerShell 中下载并检查脚本，再执行第二行。默认配置为离线模式。
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.3.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.1/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.3.1 -Client codex-plugin -Mode offline
 ```
 
-已安装博途 V16 时，把第二行的 `-Mode offline` 替换为 `-Mode native`。只有明确需要修改工程副本时才追加 `-AllowWrites`。安装或升级后新建会话。若已注册同名 MCP 服务，先按[安装指南](docs/install.md)处理，避免重复注册。
+**升级时选回原来的模式。** 原生只读把第二行的 `-Mode offline` 替换为 `-Mode native`。要保留已获准的工程副本读写权限，每次升级都需指定 `-Mode native -AllowWrites`。原生插件沿用上次的启动宿主。若已手工注册同名 MCP 服务，先按[安装指南](docs/install.md)处理，避免重复注册。
 
-[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip.sha256) · [其他客户端与安装参数](docs/install.md) · [授权与卸载](plugin-v16/README.md) · [中文手册](docs/v16/使用说明.md)
+安装后新建会话。离线调用 `siemens_offline_catalog`，原生调用 `tia_list_versions`，确认 `v16Adaptation` 为 `1.3.1`。原生模式还要检查 `selectedEngineeringVersion` 为 `V16`，`writesEnabled` 与所选权限一致。
+
+[插件 ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.1/Siemens-V16-MCP-1.3.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.1/Siemens-V16-MCP-1.3.1-win-x64.zip.sha256) · [其他客户端与安装参数](docs/install.md) · [授权与卸载](plugin-v16/README.md) · [中文手册](docs/v16/使用说明.md)
 
 ### 第一次试用
 
@@ -71,7 +75,7 @@ Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links
 2. 客户端读取获准使用的文件，将内容放入参数。调用 `siemens_offline_analyze` 时，`operation` 传操作名，`input` 传序列化一次的 JSON 字符串。离线服务不按路径打开工程。
 3. 单次输入上限 4 MiB，输出上限 1 MiB。大工程用 `xref_session_v16` 分片，保持同一服务会话。分页时保持原始输入不变，收齐所有页。
 
-**本地构建的续传规则**
+**中断后如何继续**
 
 查看 `v16Adaptation` 和操作的实际输入格式。支持时携带 `expectedSelectionSha256` 或 `expectedRevision`，按服务返回的下一页位置继续。大表用 `xmlChunkIndex` 取片并校验完整 XML。设备组支持 `outputPart` 和 `watchPageIndex`。索引缺片或失败时，先查 `pendingUploads` 和 `interruptedUploads`，再判断覆盖范围。
 
@@ -193,10 +197,11 @@ S7-1500 V1.8 首次下载可能出现 `OverwriteTargetLanguages` 提示。确认
 
 ## 累计更新
 
-[v1.3.0 发布说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0) 汇总了自 v1.0.1 以来的改动。以下记录保留各阶段的实测范围。
+[v1.3.1 发布说明](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.1) · [v1.0.1 至 v1.3.0 变更汇总](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)
 
 | 更新 | 工程上的变化 | 验证记录 |
 | --- | --- | --- |
+| v1.3.1 工程复核与恢复 | 原生模式的 5 项分析可以复用同一索引。审查列出缺失的程序、受保护对象与中断的上传。WinCC 编译能指出未设置起始画面的问题 | [两个 CPU 工程与三类 WinCC 测试](docs/v16/validation-1.3.1.md) |
 | 点表与 WinCC | Excel 分页保留行号，按 PLC 和版本区分冲突、缺失与覆盖范围。修复监控表注释行导入失败和 DB 数组合规下标误报断链 | [WinCC Basic 与点表](docs/v16/validation-1.1.0.md) |
 | LAD 与交接 | 增加网络并排对比、调用图、信号定位、布尔采样回放，以及条件诊断 FB、结果 DB、测试 FB 和监控表生成 | [输入与输出示例](docs/v16/field-workflows.md) |
 | CPU 与固件 | 增加目录和硬件识别，按目标检查语言、数据类型与 M 区边界，记录特殊仿真启动选项 | [91 个订货号](docs/v16/validation-1.2.0.md) |
@@ -221,6 +226,8 @@ S7-1500 V1.8 首次下载可能出现 `OverwriteTargetLanguages` 提示。确认
 社区维护，与西门子官方无隶属关系。三菱 PLC 用户可查看姐妹项目 [GX Works2 MCP](https://github.com/Links2008/gxworks2-mcp)。
 
 ## Star History
+
+如果它帮你从一张点表追到了某个信号的写入位置，欢迎在[仓库右上角点一下 **Star**](https://github.com/Links2008/tia-v16-mcp)。这也能让更多使用博途 V16 的工程师找到它。
 
 <a href="https://www.star-history.com/#Links2008/tia-v16-mcp&Date">
  <picture>

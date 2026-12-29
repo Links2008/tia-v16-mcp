@@ -1,6 +1,6 @@
 # V16 使用说明补充 · 点表、分片与工程复核
 
-本页适用于包含本次改动的源码构建。已下载的 v1.3.0 仍使用原接口。新建会话后，离线查询 `siemens_offline_catalog`，原生查询 `tia_list_versions`，查看 `v16Adaptation`。构建包还可核对 `v16-build.json` 的 `pluginVersion`。客户端显示的通用服务版本是另一个字段。
+本页适用于 [v1.3.1 正式版](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.1)。已下载的 v1.3.0 仍使用原接口。新建会话后，离线查询 `siemens_offline_catalog`，原生查询 `tia_list_versions`，查看 `v16Adaptation`。构建包还可核对 `v16-build.json` 的 `pluginVersion`。客户端显示的通用服务版本是另一个字段。
 
 ## 升级已有工程
 
@@ -59,4 +59,4 @@
 
 ## English migration notes
 
-Check `v16Adaptation` to identify the installed build. Keep `namingMode="legacy"` for existing device arrays until you review references. New arrays default to group-qualified names. Check the rising-edge start, reset and timeout behavior of regenerated state machines. Preserve Excel row numbers across pages. Use the server's next offset and pin the selection hash whenever available. Inspect pending and interrupted uploads before relying on an index. Reassemble XML exactly and verify its UTF-8 SHA-256 before import. Compile and reopen an isolated project copy separately from any simulator or device tests.
+After upgrading, open a new session and check that `v16Adaptation` is `1.3.1`. Call `siemens_offline_catalog` in offline mode or `tia_list_versions` in native mode. Keep `namingMode="legacy"` for existing device arrays until you review references. New arrays default to group-qualified names. Check the rising-edge start, reset and timeout behavior of regenerated state machines. Preserve Excel row numbers across pages. Use the server's next offset and pin the selection hash whenever available. Inspect pending and interrupted uploads before relying on an index. Reassemble XML exactly and verify its UTF-8 SHA-256 before import. Compile and reopen an isolated project copy separately from any simulator or device tests.

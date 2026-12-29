@@ -28,39 +28,22 @@ if ($AllowWrites -and $Mode -ne 'native') {
     throw '离线模式不能开启工程写入。'
 }
 $Repo = 'Links2008/tia-v16-mcp'
-$RepoUrl = "https://github.com/$Repo"
-
-function Test-PreferChinese {
-    foreach ($k in @('SIEMENS_MCP_LANG', 'LANG')) {
-        $v = [Environment]::GetEnvironmentVariable($k)
-        if ($v) {
-            if ($v.ToLowerInvariant().StartsWith('zh')) { return $true }
-            if (-not $v.ToLowerInvariant().StartsWith('c')) { return $false }
-        }
-    }
-    return [Globalization.CultureInfo]::CurrentUICulture.Name.StartsWith('zh', [StringComparison]::OrdinalIgnoreCase)
-}
 
 function Show-FirstInstallStarPrompt {
-    if ($NoStarPrompt -or $env:SIEMENS_MCP_DISABLE_STAR_PROMPT -eq '1') { return }
-    $markerDir = Join-Path $env:LOCALAPPDATA 'TIA-V16-MCP'
-    New-Item -ItemType Directory -Force -Path $markerDir | Out-Null
-    $marker = Join-Path $markerDir '.star-prompted'
+    if ($NoStarPrompt -or $env:SIEMENS_MCP_DISABLE_STAR_PROMPT -eq '1' -or !$env:LOCALAPPDATA) { return }
     try {
-        $fs = [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-        $fs.Dispose()
-    } catch {
-        return
-    }
-    Write-Host ''
-    if (Test-PreferChinese) {
-        Write-Host '✅ TIA Portal V16 MCP 已成功安装！' -ForegroundColor Green
-        Write-Host '如果这个开源项目对你有所帮助，欢迎给原作者点一颗 ⭐ Star，你的支持是我持续更新的动力！'
-        Write-Host "👉 前往 GitHub 支持作者: $RepoUrl" -ForegroundColor Cyan
+        $folder = Join-Path $env:LOCALAPPDATA 'TIA-V16-MCP'
+        [void][IO.Directory]::CreateDirectory($folder)
+        $marker = Join-Path $folder '.star-prompted'
+        [IO.File]::Open($marker, 'CreateNew', 'Write', 'None').Dispose()
+    } catch { return } # Already shown or unable to record the hint. Installation is complete.
+    $language = @($env:SIEMENS_MCP_LANG, $env:LANG, [Globalization.CultureInfo]::CurrentUICulture.Name) |
+        Where-Object { $_ -and $_ -notmatch '^(C|POSIX)([.@]|$)' } | Select-Object -First 1
+    $link = 'https://github.com/Links2008/tia-v16-mcp'
+    if ($language -like 'zh*') {
+        Write-Host "如果它帮你查清了一个信号，欢迎在 GitHub 右上角点一下 Star  ★  $link" -ForegroundColor Cyan
     } else {
-        Write-Host '✅ TIA Portal V16 MCP has been installed successfully!' -ForegroundColor Green
-        Write-Host 'If this open-source project helps you, please consider giving it a ⭐ Star on GitHub — your support keeps updates coming!'
-        Write-Host "👉 Support the author on GitHub: $RepoUrl" -ForegroundColor Cyan
+        Write-Host "If this helped you trace a signal, consider giving the project a Star on GitHub.  ★  $link" -ForegroundColor Cyan
     }
 }
 
@@ -424,8 +407,11 @@ try {
         if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw '该版本不含 Codex 插件安装器。' }
         $options = @{ Mode = $Mode; AllowWrites = $AllowWrites }
         if ($PSBoundParameters.ContainsKey('InstallDir')) { $options.InstallRoot = $targetDir }
+        # Standalone ZIPs from v1.3.1 handle their own optional hint. Support older installers too.
+        $hasStarOption = (Get-Command -Name $installer -CommandType ExternalScript).Parameters.ContainsKey('NoStarPrompt')
+        if ($hasStarOption) { $options.NoStarPrompt = $NoStarPrompt }
         & $installer @options
-        Show-FirstInstallStarPrompt
+        if (!$hasStarOption) { Show-FirstInstallStarPrompt }
         return
     }
     if ($Mode -eq 'native') {
@@ -448,6 +434,7 @@ try {
     }
     Install-TiaPackageFiles $stageDir $targetDir $plan
     Write-Host "已安装至 $targetDir" -ForegroundColor Green
+    Show-FirstInstallStarPrompt
     if ($configPath) {
         Write-Host '重启 MCP 客户端或新建会话后生效。'
     } else {
@@ -457,7 +444,6 @@ try {
         Write-Host "command = $commandText"
         Write-Host "args = $argumentsText"
     }
-    Show-FirstInstallStarPrompt
 } finally {
     if (Test-Path -LiteralPath $tmpDir) {
         Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

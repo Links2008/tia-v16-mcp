@@ -2,6 +2,8 @@
 
 在 Codex 中分析 PLC 和 WinCC 导出文件，或通过本机博途 V16 在副本中编译和回读。插件自带后台 MCP 服务，不需要单独启动桌面软件。
 
+[v1.3.1 验证记录](../docs/v16/validation-1.3.1.md) · [旧工程升级与中断恢复](../docs/v16/ux-fixes.md)
+
 ## 安装
 
 需要 Windows x64、.NET Framework 4.8 和支持 `codex plugin` 的 Codex CLI。核对发布包 SHA-256 后，完整解压到新目录，保留隐藏文件。在该目录打开 PowerShell，选择一条命令。
@@ -38,5 +40,7 @@ PowerShell 运行安装脚本，不需要为此给 PowerShell 授予博途权限
 - 运行 `.\Test-V16Environment.ps1 -Json` 检查本机安装、工程 API 和用户组。原生 V16 默认每个工作进程树上限为 12 GiB，按需使用。现有 `safeguards.json` 的显式限制优先。
 - WinCC 编译可能使工程变为已修改。若 `saveRequiredBeforeDetach` 为真，先核对工程路径和保存授权，再保存副本并断开。更多说明见 [V16 手册](../docs/v16/使用说明.md)。
 - 卸载执行 `codex plugin remove tia-v16@links2008-tia`，移除本地插件源执行 `codex plugin marketplace remove links2008-tia`。工程副本和导出文件独立保存。
+
+如果它帮你查清了一个信号，欢迎在[GitHub 仓库右上角点一下 **Star**](https://github.com/Links2008/tia-v16-mcp)。安装成功后最多提示一次。使用 `-NoStarPrompt` 或 `SIEMENS_MCP_DISABLE_STAR_PROMPT=1` 可关闭提示。
 
 [项目主页](https://github.com/Links2008/tia-v16-mcp) · [插件格式](https://developers.openai.com/plugins/build/plugins)

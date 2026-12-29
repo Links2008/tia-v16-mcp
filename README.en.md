@@ -11,9 +11,11 @@
 
 Connect Codex, Cursor or Claude to **TIA Portal V16** to work with S7-1200 and S7-1500 programs and WinCC screens. Trace a signal from an Excel row to the PLC network that writes it and the HMI object that uses it. Preview changes on a project copy, compile in TIA Portal and check the results in PLCSIM.
 
-**[Download v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)** · [Quick start](#quick-start) · [Engineering tasks](#engineering-tasks) · [Agent guide](#agent-guide) · [CPU coverage](#cpu-coverage) · [Cumulative changes](#cumulative-changes)
+**[Download v1.3.1](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.1)** · [Quick start](#quick-start) · [Engineering tasks](#engineering-tasks) · [Agent guide](#agent-guide) · [CPU coverage](#cpu-coverage) · [Cumulative changes](#cumulative-changes)
 
-> **Building from source or testing a local package?** Read the [migration notes](docs/v16/ux-fixes.md#english-migration-notes). The download above is the published v1.3.0. New builds qualify device array names by group. Use `namingMode="legacy"` when reviewing existing arrays. Check the start edge, stop and reset behavior before replacing a generated state machine.
+**v1.3.1** fixes a native session bug that made a new cross-reference index appear to be missing. You can now trace I/O findings to Excel rows, disambiguate identical symbols by PLC, retry missing chunks and retrieve every page of a large baseline comparison. [See the test results](docs/v16/validation-1.3.1.md#english)
+
+> **Upgrading an existing project?** Device arrays now use group-qualified names. Use `namingMode="legacy"` to keep existing names. Generated state machines start on a rising edge. Review stop, reset, pause and timeout behavior before replacing a block. [Migration and recovery](docs/v16/ux-fixes.md#english-migration-notes)
 
 ## Quick start
 
@@ -28,13 +30,15 @@ Use Windows x64 with .NET Framework 4.8. Choose a mode based on the materials an
 **Install for Codex** with a Codex CLI that supports `codex plugin`. In PowerShell, download and inspect the script before running the second line. The example selects offline mode.
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.0/install.ps1' -OutFile .\install-tia-v16.ps1
-.\install-tia-v16.ps1 -Tag v1.3.0 -Client codex-plugin -Mode offline
+Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/Links2008/tia-v16-mcp/v1.3.1/install.ps1' -OutFile .\install-tia-v16.ps1
+.\install-tia-v16.ps1 -Tag v1.3.1 -Client codex-plugin -Mode offline
 ```
 
-For a local TIA Portal V16 installation, replace `-Mode offline` with `-Mode native`. Append `-AllowWrites` only when edits to a project copy are authorized. Start a new session after installing or upgrading. If the same server is already registered, see the [installation guide](docs/install.md) to avoid duplicate registrations.
+**Choose your previous mode when upgrading.** For native read-only access, replace `-Mode offline` with `-Mode native`. To retain authorized write access to project copies, specify `-Mode native -AllowWrites` on every upgrade. The native plugin keeps its previous host. If you registered the same MCP server manually, see the [installation guide](docs/install.md) to avoid duplicate entries.
 
-[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.0/Siemens-V16-MCP-1.3.0-win-x64.zip.sha256) · [Other clients and installation options](docs/install.md) · [Authorization and removal](plugin-v16/README.md) · [V16 manual](docs/v16/使用说明.md)
+Start a new session. Call `siemens_offline_catalog` in offline mode or `tia_list_versions` in native mode and check that `v16Adaptation` is `1.3.1`. For native access, also verify that `selectedEngineeringVersion` is `V16` and `writesEnabled` matches your choice.
+
+[Plugin ZIP](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.1/Siemens-V16-MCP-1.3.1-win-x64.zip) · [SHA-256](https://github.com/Links2008/tia-v16-mcp/releases/download/v1.3.1/Siemens-V16-MCP-1.3.1-win-x64.zip.sha256) · [Other clients and installation options](docs/install.md) · [Authorization and removal](plugin-v16/README.md) · [V16 manual](docs/v16/使用说明.md)
 
 ### Try it without a project
 
@@ -67,7 +71,7 @@ List the tools available in the current session. Preserve the selected mode and 
 2. Read authorized files on the client and pass their contents to `siemens_offline_analyze`. Set `operation` to the operation name and serialize the argument object once into the `input` string. The offline server does not open project paths.
 3. Each request allows 4 MiB of input and 1 MiB of output. Split large projects with `xref_session_v16` and keep the same server session. Fetch all pages without changing the original input.
 
-**Resuming work in local builds**
+**Resuming interrupted work**
 
 Check `v16Adaptation` and the operation schema. Pin `expectedSelectionSha256` or `expectedRevision` where supported and follow the returned next offset. For large tables, use `xmlChunkIndex` and verify the reassembled XML. Device arrays support `outputPart` and `watchPageIndex`. Check `pendingUploads` and `interruptedUploads` before relying on the index.
 
@@ -185,10 +189,11 @@ A first download to an S7-1500 V1.8 simulator can prompt for `OverwriteTargetLan
 
 ## Cumulative changes
 
-The [v1.3.0 release notes](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0) cover all changes since v1.0.1. Each record below describes the scope of the corresponding test.
+[v1.3.1 release notes](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.1) · [Changes from v1.0.1 through v1.3.0](https://github.com/Links2008/tia-v16-mcp/releases/tag/v1.3.0)
 
 | Area | What changed | Evidence |
 | --- | --- | --- |
+| v1.3.1 review and recovery | Five native analysis operations now share the same index. Reviews flag missing code, protected objects and interrupted uploads. WinCC compilation identifies a missing start screen | [Two CPU projects and three WinCC families](docs/v16/validation-1.3.1.md#english) |
 | I/O and WinCC | Excel pagination preserves row numbers. Reconciliation distinguishes conflicts and missing inputs by PLC and revision. Fixed watch table comment imports and false broken links for valid DB array indices | [WinCC Basic and I/O checks](docs/v16/validation-1.1.0.md) |
 | LAD and documentation | Added side-by-side network comparison, call graphs, signal locations, Boolean trace replay and generation of diagnostic FBs, result DBs, test FBs and watch tables | [Sample inputs and outputs](docs/v16/field-workflows.md) |
 | CPU and firmware | Added catalog and hardware identification, target-specific language, type and marker checks, and recorded simulator startup profiles | [91 order numbers](docs/v16/validation-1.2.0.md) |
@@ -213,6 +218,8 @@ Adapted from [votecoffee/SiemensMCPServer](https://github.com/votecoffee/Siemens
 Community maintained and unaffiliated with Siemens. For Mitsubishi PLCs, see [GX Works2 MCP](https://github.com/Links2008/gxworks2-mcp).
 
 ## Star History
+
+If this helped you trace a signal from a spreadsheet to the network that writes it, consider [giving the project a **Star** on GitHub](https://github.com/Links2008/tia-v16-mcp). It helps other TIA Portal V16 engineers find the project.
 
 <a href="https://www.star-history.com/#Links2008/tia-v16-mcp&Date">
  <picture>

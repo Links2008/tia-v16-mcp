@@ -2,7 +2,7 @@
     [ValidateSet('Combined', 'Native')][string]$Mode = 'Combined',
     [string]$Destination = '', [string]$Dotnet = 'dotnet',
     [string]$Python = 'python', [string]$InstallRoot = '',
-    [string]$PluginVersion = '1.3.1-local.1', [string]$PluginZip = ''
+    [string]$PluginVersion = '1.3.1', [string]$PluginZip = ''
 )
 $ErrorActionPreference = 'Stop'
 if ($PluginVersion.Length -gt 64 -or $PluginVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {

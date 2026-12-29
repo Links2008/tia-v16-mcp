@@ -107,7 +107,8 @@ def run(root, args):
             assert target.is_relative_to(package) and target.exists(), (page.name, url)
     home = root / "codex"
     home.mkdir()
-    env = dict(os.environ, CODEX_HOME=str(home))
+    env = dict(os.environ, CODEX_HOME=str(home), LOCALAPPDATA=str(root / "Local"), SIEMENS_MCP_LANG="zh-CN")
+    env.pop("SIEMENS_MCP_DISABLE_STAR_PROMPT", None)
     # Avoid importing PowerShell 7 modules in the Windows PowerShell 5.1 fixture.
     env.pop("PSMODULEPATH", None)
     codex = shutil.which("codex")
@@ -121,10 +122,12 @@ def run(root, args):
         return subprocess.run(cmd, env=env, cwd=root, capture_output=True, timeout=90,
                               creationflags=subprocess.CREATE_NO_WINDOW)
 
+    hints = []
     def install(*flags):
         result = cli(ps, "-NoProfile", "-NonInteractive", "-File", args.package / "Install-Plugin.ps1",
                      "-InstallRoot", root / "插件 test", *flags)
         assert not result.returncode, (result.stdout + result.stderr).decode("utf8", "replace")
+        hints.append("点一下 Star" in result.stdout.decode("utf-8-sig", "replace"))
         servers = json.loads(cli(codex, "mcp", "list", "--json").stdout)
         assert any(s["name"] == "fixture" for s in servers)
         server, = [s for s in servers if s["name"] == "tia-v16" and s["enabled"]]
@@ -137,6 +140,7 @@ def run(root, args):
     assert offline["args"] == ["--offline"]
     assert "SIEMENS_MCP_V16_API_DIRECTORY" not in (offline.get("env") or {})
     market = root / "插件 test/links2008-tia"
+    assert hints == [True] and (root / "Local/TIA-V16-MCP/.star-prompted").is_file()
     initial = (market / ".agents/plugins/marketplace.json").read_bytes()
     copies = set((market / "plugins").iterdir())
     assert install()["cwd"] == offline["cwd"]
@@ -161,6 +165,7 @@ def run(root, args):
         check_status(upgrade, env, False, version)
         assert install("-Mode", "Native", "-NativeHost", "Direct")["args"] == direct["args"]
 
+    assert hints.count(True) == 1
     config.write_text('[mcp_servers.tia-v16]\ncommand = "fixture"\n', encoding="utf8")
     before = config.read_bytes()
     blocked = cli(ps, "-NoProfile", "-NonInteractive", "-File", args.package / "Install-Plugin.ps1",
